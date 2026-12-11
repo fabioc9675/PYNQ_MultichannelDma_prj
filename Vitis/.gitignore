@@ -1,0 +1,11 @@
+# .gitignore for Vitis workspace (platform is regenerated with platform.tcl)
+IDE.log
+.analytics
+/RemoteSystemsTempFiles
+.metadata
+/mcdma_platform
+# Application build outputs
+*/Debug/
+*/Release/
+# Vitis needs the Eclipse project files (ignored by the root .gitignore)
+!.project
