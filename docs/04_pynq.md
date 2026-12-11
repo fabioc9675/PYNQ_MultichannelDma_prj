@@ -410,8 +410,27 @@ La etapa 2 de Vitis desde Python: cada paquete debe caer en el canal RX de su `T
 run_loopback({1: 8, 2: 8, 3: 8, 4: 8}, 1024)
 ```
 
-Qué esperar: los 4 canales con `TX 8/8  RX 8/8`, `wrong TID/TDEST 0`, `data errors 0`,
-**`CHEN 0x0000000F`** en MM2S y S2MM, y `PASS`.
+Salida obtenida en la PYNQ-Z2:
+
+```
+ch1: TX 8/8  RX 8/8  finished     1139 us  wrong TID/TDEST 0  DMA errors 0  data errors 0
+ch2: TX 8/8  RX 8/8  finished     1406 us  wrong TID/TDEST 0  DMA errors 0  data errors 0
+ch3: TX 8/8  RX 8/8  finished     1653 us  wrong TID/TDEST 0  DMA errors 0  data errors 0
+ch4: TX 8/8  RX 8/8  finished     1897 us  wrong TID/TDEST 0  DMA errors 0  data errors 0
+32768 bytes in 1897 us -> 17 MB/s (includes Python polling)
+MM2S: CCR 0x00010001  CSR 0x00000002 Idle  CHEN 0x0000000F  ERR 0x00000000
+S2MM: CCR 0x00010101  CSR 0x00000002 Idle  CHEN 0x0000000F  ERR 0x00000000
+TX_WRR 0x11111111
+ch1: MM2S CR 0x00010001 SR 0x00010021 | S2MM CR 0x00010101 SR 0x00010121
+...
+PASS
+```
+
+- **`CHEN 0x0000000F`** y cada canal con su `TID`/`TDEST`: el enrutado de la etapa 2 de Vitis.
+- **Los tiempos suben unos 250 µs por canal**, pero no porque los canales terminen en ese orden.
+  Los 32 KB pasan por el stream en unos 110 µs, así que cuando Python mira, todo ya terminó.
+  Esos 250 µs son lo que tarda **una vuelta del polling sobre un canal**, sobre todo el
+  `invalidate()`. La celda 7 debe tenerlo en cuenta: su resolución es de aproximadamente 1 ms.
 
 ### Celda 7 — El WRR con paquetes grandes
 
@@ -453,5 +472,5 @@ suficiente.
 - [x] 4.0: `mcdma.bit` y `mcdma.hwh` en la placa; notebook creado.
 - [x] Etapa 1: `axi_mcdma_0` en `0x43C00000`; tras el reset `Halted`, `CHEN 0x1` (valor de reset), `TX_WRR 0x11111111`.
 - [x] Etapa 2: canal 1, 8 RX con `0x8C000400`, `TID 1 TDEST 0 TUSER 0..7`, PASS.
-- [ ] Etapa 3: 4 canales con `TID`/`TDEST` correctos, `CHEN 0xF`, PASS.
+- [x] Etapa 3: 4 canales con `TID`/`TDEST` correctos, `CHEN 0xF`, PASS.
 - [ ] Etapa 3, WRR: con peso 4 el canal 1 termina antes; ~300 MB/s.
