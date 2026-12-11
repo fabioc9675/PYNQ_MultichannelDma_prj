@@ -1,11 +1,11 @@
 /*
- * AXI MCDMA - Stage 2: four channels, loopback with polling
+ * AXI MCDMA - Stage 3: four channels, one interrupt per channel
  *
  * MM2S ch1..4 -> AXI4-Stream Data FIFO -> S2MM ch1..4
- * Every channel sends NUM_PKTS packets of PKT_BYTES (1 packet = 1
- * descriptor) from its own buffers. All of them share one stream: the
- * MCDMA tags each packet with TDEST = channel - 1, and S2MM uses that
- * TDEST to write it with the descriptors of the same RX channel.
+ * Same transfer as stage 2, but the CPU no longer polls: each channel
+ * and direction has its own interrupt line (GIC 61..64 TX, 65..68 RX).
+ * With coalescing, a channel interrupts once every COALESCE_COUNT
+ * packets; its handler collects the completed descriptors.
  */
 
 #include "xparameters.h"
@@ -14,6 +14,8 @@
 #include "xil_cache.h"
 #include "xil_printf.h"
 #include "xstatus.h"
+#include "xscugic.h"
+#include "xil_exception.h"
 
 /* ---------------------------------------------------------------------- */
 /* Memory map (DDR: 0x0010_0000 .. 0x1FFF_FFFF, program at the start)      */
@@ -44,18 +46,59 @@ static XMcdma Mcdma;
 
 static int setup_rx(XMcdma *dma, int ch);
 static int setup_tx_and_send(XMcdma *dma, int ch);
-static int wait_done(XMcdma_ChanCtrl *chan, int expected, const char *name);
 static int check_data(int ch);
 static void print_regs(XMcdma *dma);
+
+/* ---------------------------------------------------------------------- */
+/* Stage 3: one interrupt line per channel and direction                  */
+/* ---------------------------------------------------------------------- */
+#define INTC_DEVICE_ID XPAR_SCUGIC_SINGLE_DEVICE_ID
+
+/* GIC IDs from xparameters.h: index = channel (entry 0 unused) */
+static const u16 TxIrqId[NUM_CHANS + 1] = {0,
+                                           XPAR_FABRIC_MCDMA_0_MM2S_CH1_INTROUT_VEC_ID,  /* 61 */
+                                           XPAR_FABRIC_MCDMA_0_MM2S_CH2_INTROUT_VEC_ID,  /* 62 */
+                                           XPAR_FABRIC_MCDMA_0_MM2S_CH3_INTROUT_VEC_ID,  /* 63 */
+                                           XPAR_FABRIC_MCDMA_0_MM2S_CH4_INTROUT_VEC_ID}; /* 64 */
+static const u16 RxIrqId[NUM_CHANS + 1] = {0,
+                                           XPAR_FABRIC_MCDMA_0_S2MM_CH1_INTROUT_VEC_ID,  /* 65 */
+                                           XPAR_FABRIC_MCDMA_0_S2MM_CH2_INTROUT_VEC_ID,  /* 66 */
+                                           XPAR_FABRIC_MCDMA_0_S2MM_CH3_INTROUT_VEC_ID,  /* 67 */
+                                           XPAR_FABRIC_MCDMA_0_S2MM_CH4_INTROUT_VEC_ID}; /* 68 */
+
+/* Interrupt coalescing per channel: one interrupt every COALESCE_COUNT
+   completed PACKETS (descriptors with EOF), 1..255 */
+#define COALESCE_COUNT 4
+/* Delay timer (1..255, the driver does not accept 0). Its interrupt
+   stays disabled; see the experiment in the guide. */
+#define COALESCE_DELAY 255
+
+static XScuGic Intc;
+
+/* Shared between the handlers and main(): must be volatile.
+   Index = channel number (entry 0 unused). */
+static volatile int tx_done[NUM_CHANS + 1];
+static volatile int rx_done[NUM_CHANS + 1];
+static volatile int tx_irqs[NUM_CHANS + 1];
+static volatile int rx_irqs[NUM_CHANS + 1];
+static volatile int rx_bad_sb[NUM_CHANS + 1];
+static volatile int dma_error = 0;
+
+static int setup_intr(XMcdma *dma);
+static int chan_irq_enable(XMcdma_ChanCtrl *chan);
+static void chan_done(void *ref);
+static void chan_error(void *ref, u32 mask);
+static int all_done(void);
 
 int main(void)
 {
     XMcdma_Config *cfg;
+    u32 timeout = POLL_TIMEOUT;
     int status;
     int ch;
     int failed = 0;
 
-    xil_printf("\r\n=== AXI MCDMA loopback, %d channels (polling) ===\r\n",
+    xil_printf("\r\n=== AXI MCDMA loopback, %d channels (interrupts) ===\r\n",
                NUM_CHANS);
 
     /* 1. Initialize the driver (it also resets the MCDMA) */
@@ -81,8 +124,15 @@ int main(void)
         return XST_FAILURE;
     }
 
-    /* 2. RX first, ALL channels: a packet whose TDEST points to an RX
-          channel that is not ready cannot be written to memory */
+    /* 2. Interrupt controller BEFORE starting any channel */
+    status = setup_intr(&Mcdma);
+    if (status != XST_SUCCESS)
+    {
+        xil_printf("ERROR: setup_intr failed\r\n");
+        return XST_FAILURE;
+    }
+
+    /* 3. RX first (all channels), then TX: same as stage 2 */
     for (ch = 1; ch <= NUM_CHANS; ch++)
     {
         if (setup_rx(&Mcdma, ch) != XST_SUCCESS)
@@ -91,10 +141,6 @@ int main(void)
             return XST_FAILURE;
         }
     }
-
-    /* 3. TX: each channel starts sending as soon as its ChanToHw runs.
-          The MM2S scheduler (WRR) takes turns between the active channels
-          on the single M_AXIS_MM2S stream. */
     for (ch = 1; ch <= NUM_CHANS; ch++)
     {
         if (setup_tx_and_send(&Mcdma, ch) != XST_SUCCESS)
@@ -104,26 +150,44 @@ int main(void)
         }
     }
 
-    /* 4. Poll every channel until all its descriptors are completed */
-    for (ch = 1; ch <= NUM_CHANS; ch++)
+    /* 4. The CPU is free now: the handlers count the completed descriptors */
+    while (!all_done() && !dma_error)
     {
-        if (wait_done(XMcdma_GetMcdmaTxChan(&Mcdma, ch), NUM_PKTS, "TX") != XST_SUCCESS)
+        if (--timeout == 0)
         {
+            xil_printf("TIMEOUT:\r\n");
+            for (ch = 1; ch <= NUM_CHANS; ch++)
+            {
+                xil_printf("  ch%d: TX %d/%d (%d IRQs), RX %d/%d (%d IRQs)\r\n",
+                           ch, tx_done[ch], NUM_PKTS, tx_irqs[ch],
+                           rx_done[ch], NUM_PKTS, rx_irqs[ch]);
+            }
             return XST_FAILURE;
         }
     }
+    if (dma_error)
+    {
+        xil_printf("ERROR: a channel reported an error\r\n");
+        return XST_FAILURE;
+    }
+
+    /* 5. What each channel did */
     for (ch = 1; ch <= NUM_CHANS; ch++)
     {
-        if (wait_done(XMcdma_GetMcdmaRxChan(&Mcdma, ch), NUM_PKTS, "RX") != XST_SUCCESS)
+        xil_printf("ch%d: TX %d BDs in %d IRQs | RX %d BDs in %d IRQs | "
+                   "wrong TID/TDEST %d\r\n",
+                   ch, tx_done[ch], tx_irqs[ch], rx_done[ch], rx_irqs[ch],
+                   rx_bad_sb[ch]);
+        if (rx_bad_sb[ch])
         {
-            return XST_FAILURE;
+            failed++;
         }
     }
 
-    /* 5. Registers after the transfer: CHEN, Fetch, status per channel */
+    /* 6. Registers: CR now has IOC/Err enabled and the coalescing value */
     print_regs(&Mcdma);
 
-    /* 6. Compare received data with sent data, channel by channel */
+    /* 7. Compare received data with sent data, channel by channel */
     for (ch = 1; ch <= NUM_CHANS; ch++)
     {
         if (check_data(ch) != XST_SUCCESS)
@@ -133,11 +197,11 @@ int main(void)
     }
     if (failed)
     {
-        xil_printf("FAIL: data mismatch in %d channel(s)\r\n", failed);
+        xil_printf("FAIL: %d problem(s) found\r\n", failed);
         return XST_FAILURE;
     }
 
-    xil_printf("PASS: %d channels x %d packets of %d bytes, each on its own channel\r\n",
+    xil_printf("PASS: %d channels x %d packets of %d bytes, by interrupts\r\n",
                NUM_CHANS, NUM_PKTS, PKT_BYTES);
     return XST_SUCCESS;
 }
@@ -153,8 +217,11 @@ static int setup_rx(XMcdma *dma, int ch)
     int status;
     int i;
 
-    /* Polling mode: no interrupts for this channel */
-    XMcdma_IntrDisable(chan, XMCDMA_IRQ_ALL_MASK);
+    /* Stage 3: handlers, coalescing and IOC/error interrupts */
+    if (chan_irq_enable(chan) != XST_SUCCESS)
+    {
+        return XST_FAILURE;
+    }
 
     /* This channel's own chain of BDS_PER_CHAN descriptors */
     status = XMcDma_ChanBdCreate(chan, RX_BD_BASE(ch), BDS_PER_CHAN);
@@ -210,7 +277,11 @@ static int setup_tx_and_send(XMcdma *dma, int ch)
     int status;
     int p, w;
 
-    XMcdma_IntrDisable(chan, XMCDMA_IRQ_ALL_MASK);
+    /* Stage 3: handlers, coalescing and IOC/error interrupts */
+    if (chan_irq_enable(chan) != XST_SUCCESS)
+    {
+        return XST_FAILURE;
+    }
 
     status = XMcDma_ChanBdCreate(chan, TX_BD_BASE(ch), BDS_PER_CHAN);
     if (status != XST_SUCCESS)
@@ -265,93 +336,179 @@ static int setup_tx_and_send(XMcdma *dma, int ch)
 }
 
 /* ---------------------------------------------------------------------- */
-/* Poll a channel until 'expected' descriptors are completed               */
+/* GIC: connect the 8 MCDMA lines, one per channel and direction          */
 /* ---------------------------------------------------------------------- */
-static int wait_done(XMcdma_ChanCtrl *chan, int expected, const char *name)
+static int setup_intr(XMcdma *dma)
 {
+    XScuGic_Config *cfg;
+    int status;
+    int ch;
+
+    cfg = XScuGic_LookupConfig(INTC_DEVICE_ID);
+    if (cfg == NULL)
+    {
+        return XST_FAILURE;
+    }
+    status = XScuGic_CfgInitialize(&Intc, cfg, cfg->CpuBaseAddress);
+    if (status != XST_SUCCESS)
+    {
+        return XST_FAILURE;
+    }
+
+    for (ch = 1; ch <= NUM_CHANS; ch++)
+    {
+        XMcdma_ChanCtrl *tx = XMcdma_GetMcdmaTxChan(dma, ch);
+        XMcdma_ChanCtrl *rx = XMcdma_GetMcdmaRxChan(dma, ch);
+
+        /* Priority 0xA0, active-high LEVEL (0x1): the introut lines are
+           level interrupts (LEVEL_HIGH in the .hwh). The line stays high
+           until the handler acknowledges the channel's SR. */
+        XScuGic_SetPriorityTriggerType(&Intc, TxIrqId[ch], 0xA0, 0x1);
+        XScuGic_SetPriorityTriggerType(&Intc, RxIrqId[ch], 0xA0, 0x1);
+
+        /* The driver's per-channel handler: it reads and acknowledges the
+           channel's SR and calls our chan_done()/chan_error(). The channel
+           pointer is its argument, so each line knows its channel. */
+        status = XScuGic_Connect(&Intc, TxIrqId[ch],
+                                 (Xil_InterruptHandler)XMcdma_ChanIntrHandler, tx);
+        if (status != XST_SUCCESS)
+        {
+            return XST_FAILURE;
+        }
+        status = XScuGic_Connect(&Intc, RxIrqId[ch],
+                                 (Xil_InterruptHandler)XMcdma_ChanIntrHandler, rx);
+        if (status != XST_SUCCESS)
+        {
+            return XST_FAILURE;
+        }
+        XScuGic_Enable(&Intc, TxIrqId[ch]);
+        XScuGic_Enable(&Intc, RxIrqId[ch]);
+
+        xil_printf("GIC: ch%d TX IRQ %d, RX IRQ %d\r\n",
+                   ch, TxIrqId[ch], RxIrqId[ch]);
+    }
+
+    /* Route the ARM IRQ exception to the GIC driver and enable it */
+    Xil_ExceptionInit();
+    Xil_ExceptionRegisterHandler(XIL_EXCEPTION_ID_INT,
+                                 (Xil_ExceptionHandler)XScuGic_InterruptHandler,
+                                 &Intc);
+    Xil_ExceptionEnable();
+
+    xil_printf("Coalescing: 1 interrupt every %d packets per channel\r\n",
+               COALESCE_COUNT);
+    return XST_SUCCESS;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Per channel: callbacks, coalescing and which interrupts are enabled    */
+/* ---------------------------------------------------------------------- */
+static int chan_irq_enable(XMcdma_ChanCtrl *chan)
+{
+    /* The callback argument is the channel itself */
+    XMcdma_ChanSetCallBack(chan, XMCDMA_CHAN_HANDLER_DONE,
+                           (void *)chan_done, chan);
+    XMcdma_ChanSetCallBack(chan, XMCDMA_CHAN_HANDLER_ERROR,
+                           (void *)chan_error, chan);
+
+    /* CR[23:16] = coalescing count, CR[31:24] = delay timer */
+    if (XMcdma_SetChanCoalesceDelay(chan, COALESCE_COUNT, COALESCE_DELAY) != XST_SUCCESS)
+    {
+        xil_printf("ch%d: SetChanCoalesceDelay failed\r\n", (int)chan->Chan_id);
+        return XST_FAILURE;
+    }
+
+    /* CR bit 5 (IOC) and bit 7 (Err). Bit 6 (delay timer) stays off. */
+    XMcdma_IntrEnable(chan, XMCDMA_IRQ_IOC_MASK | XMCDMA_IRQ_ERROR_MASK);
+    return XST_SUCCESS;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Done handler (interrupt context): collect the completed descriptors    */
+/* ---------------------------------------------------------------------- */
+static void chan_done(void *ref)
+{
+    XMcdma_ChanCtrl *chan = (XMcdma_ChanCtrl *)ref;
+    int id = chan->Chan_id;
     XMcdma_Bd *bd_first;
     XMcdma_Bd *bd;
-    u32 timeout = POLL_TIMEOUT;
-    int id = chan->Chan_id;
-    int wrong_sb = 0;
-    int done = 0;
     int n;
     int i;
 
-    while (done < expected)
+    n = XMcdma_BdChainFromHW(chan, BDS_PER_CHAN, &bd_first);
+
+    bd = bd_first;
+    for (i = 0; i < n; i++)
     {
-        n = XMcdma_BdChainFromHW(chan, BDS_PER_CHAN, &bd_first);
+        u32 sts;
 
-        if (n <= 0)
+        if (chan->IsRxChan)
         {
-            if (--timeout == 0)
-            {
-                xil_printf("%s ch%d: TIMEOUT, only %d/%d completed\r\n",
-                           name, id, done, expected);
-                return XST_FAILURE;
-            }
-            continue;
-        }
+            u32 sb = XMcDma_GetBdSbandStats(bd);
+            u32 tid = (sb & XMCDMA_BD_SIDEBAND_STS_TID_MASK) >> 24;
+            u32 tdest = (sb & XMCDMA_BD_SIDEBAND_STS_TDEST_MASK) >> 16;
 
-        bd = bd_first;
-        for (i = 0; i < n; i++)
+            sts = XMcDma_BdGetSts(bd);
+            if (tid != (u32)id || tdest != (u32)(id - 1))
+            {
+                rx_bad_sb[id]++;
+            }
+        }
+        else
         {
-            u32 buf = XMcdma_BdRead(bd, XMCDMA_BD_BUFA_OFFSET);
-            u32 sts, len;
-
-            if (chan->IsRxChan)
-            {
-                u32 sb = XMcDma_GetBdSbandStats(bd);
-                u32 tid = (sb & XMCDMA_BD_SIDEBAND_STS_TID_MASK) >> 24;
-                u32 tdest = (sb & XMCDMA_BD_SIDEBAND_STS_TDEST_MASK) >> 16;
-                u32 tuser = sb & XMCDMA_BD_SIDEBAND_STS_TUSER_MASK;
-
-                sts = XMcDma_BdGetSts(bd);
-                len = XMcDma_BdGetActualLength(bd, chan->MaxTransferLen);
-                xil_printf("RX ch%d BD %d: buf 0x%08x, %d bytes, status 0x%08x, "
-                           "TID %d TDEST %d TUSER %d\r\n",
-                           id, done + i, buf, len,
-                           sts & XMCDMA_BD_STS_ALL_MASK, tid, tdest, tuser);
-
-                /* The packet must come from TX channel 'id' (TID) and have
-                   been routed by TDEST = id - 1 */
-                if (tid != (u32)id || tdest != (u32)(id - 1))
-                {
-                    wrong_sb++;
-                }
-            }
-            else
-            {
-                /* TX: only check the status, the RX lines say more */
-                sts = XMcDma_TxBdGetSts(bd);
-            }
-
-            if ((sts & XMCDMA_BD_STS_ALL_ERR_MASK) ||
-                !(sts & XMCDMA_BD_STS_COMPLETE_MASK))
-            {
-                xil_printf("%s ch%d: BD error, status 0x%08x\r\n", name, id, sts);
-                return XST_FAILURE;
-            }
-
-            bd = (XMcdma_Bd *)XMcdma_BdChainNextBd(chan, bd);
+            sts = XMcDma_TxBdGetSts(bd);
         }
-
-        if (XMcdma_BdChainFree(chan, n, bd_first) != XST_SUCCESS)
+        if ((sts & XMCDMA_BD_STS_ALL_ERR_MASK) ||
+            !(sts & XMCDMA_BD_STS_COMPLETE_MASK))
         {
-            xil_printf("%s ch%d: BdChainFree failed\r\n", name, id);
-            return XST_FAILURE;
+            dma_error = 1;
         }
-        done += n;
+        bd = (XMcdma_Bd *)XMcdma_BdChainNextBd(chan, bd);
     }
 
-    xil_printf("%s ch%d: %d/%d descriptors completed\r\n", name, id, done, expected);
-    if (wrong_sb)
+    if (n > 0)
     {
-        xil_printf("%s ch%d: %d packets with wrong TID/TDEST (expected TID %d TDEST %d)\r\n",
-                   name, id, wrong_sb, id, id - 1);
-        return XST_FAILURE;
+        XMcdma_BdChainFree(chan, n, bd_first);
     }
-    return XST_SUCCESS;
+
+    /* No xil_printf here: the UART is slow, keep the handler short */
+    if (chan->IsRxChan)
+    {
+        rx_done[id] += (n > 0) ? n : 0;
+        rx_irqs[id]++;
+    }
+    else
+    {
+        tx_done[id] += (n > 0) ? n : 0;
+        tx_irqs[id]++;
+    }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Error handler (interrupt context)                                      */
+/* ---------------------------------------------------------------------- */
+static void chan_error(void *ref, u32 mask)
+{
+    (void)ref;
+    (void)mask;
+    dma_error = 1;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Have all channels completed all their descriptors?                     */
+/* ---------------------------------------------------------------------- */
+static int all_done(void)
+{
+    int ch;
+
+    for (ch = 1; ch <= NUM_CHANS; ch++)
+    {
+        if (tx_done[ch] < NUM_PKTS || rx_done[ch] < NUM_PKTS)
+        {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 /* ---------------------------------------------------------------------- */
