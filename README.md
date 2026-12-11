@@ -69,5 +69,5 @@ Carpetas generadas (ignoradas): `Projects/`, `bin/`, `Products/`, `Vitis/mcdma_p
 1. [Teoría: AXI MCDMA](docs/00_teoria_mcdma.md)
 2. [Entorno y flujo con Hog](docs/01_entorno_hog.md)
 3. [Block design (lo haces tú)](docs/02_block_design.md)
-4. Aplicación Vitis bare-metal — *próximamente* ([Vitis/README.md](Vitis/README.md))
+4. [Aplicación Vitis bare-metal por etapas](docs/03_vitis_baremetal.md) ([Vitis/README.md](Vitis/README.md))
 5. PYNQ — *próximamente*

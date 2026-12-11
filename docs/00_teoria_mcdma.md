@@ -35,7 +35,8 @@ Lo que distingue a qué canal pertenece cada paquete es la señal **`TDEST`** de
           canal TX 4 ─┘   (un paquete a la vez)           └─► canal RX 4
 ```
 
-- **MM2S:** el MCDMA marca cada paquete que sale con el `TDEST` del canal que lo envió.
+- **MM2S:** el MCDMA marca cada paquete que sale con el `TDEST` del canal que lo envió, contando
+  desde 0: canal 1 → `TDEST` 0, …, canal 4 → `TDEST` 3 (confirmado en la placa en la etapa 1 de Vitis).
 - **S2MM:** el MCDMA mira el `TDEST` de cada paquete que entra y lo escribe con los descriptores
   del canal correspondiente.
 
