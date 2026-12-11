@@ -94,6 +94,10 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         `TDEST` = canal − 1. `XMcDma_BdGetSts`/`TxBdGetSts` no enmascaran (estado + bytes); STATUS
         RX en 0x18, TX en 0x1C. `ChanSubmit` solo escribe la longitud: SOF/EOF y sideband después,
         y *flush* del BD. Para compilar fuera de Vitis, `Xilinx.spec` está en `mcdma_app/src/`.
+  - [x] Etapa 2 (4 canales, polling) verificada en la placa: 4×8/8, cada RX con `TID` = canal y
+        `TDEST` = canal − 1, `CHEN = 0xF`, 0 errores. La guía genera cada etapa como cambios
+        numerados sobre la anterior; el `main.c` del usuario tiene llaves estilo Allman (su editor),
+        así que los cambios se describen por bloque/función, no por texto exacto.
 - [ ] Guía PYNQ (`docs/04_pynq.md`) y notebook.
 - [ ] **Iteración 2 (acordada):** rampas generadas en el PL → S2MM → PS, como el intento previo
       del usuario `C:\GitHub\mcdma_linux_test\BD\mcdma_pynq\pynq_bd\pynq_bd.bd` (8 `axis_ramp` a
