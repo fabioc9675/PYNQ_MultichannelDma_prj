@@ -87,7 +87,7 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
 - [x] Repo creado (main + `v0.0.0` + `devFabian`), `./hog.sh CREATE mcdma` probado.
 - [x] `docs/00_teoria_mcdma.md`, `docs/01_entorno_hog.md`, `docs/02_block_design.md`.
 - [x] Block design `mcdma_bd` (hecho por el usuario; revisado: MCDMA 4+4, FIFO TDEST 4/TID 8/TUSER 16, IRQ 61..68, MCDMA en `0x43C0_0000`).
-- [ ] Bitstream + XSA.
+- [x] Bitstream + XSA: build limpio `mcdma-v0.0.1-FDEF818` (WNS +1.01 ns, 12 % LUT), `Products/mcdma_bd_wrapper.xsa`.
 - [ ] Guía Vitis por etapas (`docs/03_vitis_baremetal.md`): 1 canal → 4 canales por polling →
       interrupciones por canal → scheduler/carga desigual.
 - [ ] Guía PYNQ (`docs/04_pynq.md`) y notebook.

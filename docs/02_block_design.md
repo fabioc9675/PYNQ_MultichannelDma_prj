@@ -133,7 +133,7 @@ Añade **Concat** con **8 entradas** (*Number of Ports = 8*):
 
 Revisa la pestaña *Address Editor*:
 
-- `axi_mcdma_0/S_AXI_LITE` visto desde el PS → anota la dirección (típico `0x4040_0000`) y el rango.
+- `axi_mcdma_0/S_AXI_LITE` visto desde el PS → anota la dirección y el rango (en nuestro diseño quedó en `0x43C0_0000`, 64K).
 - Para **cada** maestro del MCDMA (`Data_SG`, `Data_MM2S`, `Data_S2MM`) debe aparecer
   `processing_system7_0/S_AXI_HP0/HP0_DDR_LOWOCM` en `0x0000_0000`, rango 512M.
 
@@ -176,10 +176,10 @@ El XSA queda en **`Products/mcdma_bd_wrapper.xsa`**, la entrada para Vitis.
 
 ## Checklist antes de pasar a Vitis
 
-- [ ] El MCDMA tiene 4 canales MM2S y 4 canales S2MM.
-- [ ] La FIFO propaga `TDEST` (4 bits) y `TLAST`.
-- [ ] Los tres maestros del MCDMA ven la DDR en el Address Editor.
-- [ ] Las 8 interrupciones llegan a `IRQ_F2P[7:0]` en el orden de la tabla.
-- [ ] Las listas y el `hog.conf` regenerados con los botones de Hog están en un commit.
-- [ ] `Products/mcdma_bd_wrapper.xsa` existe y viene de un build limpio.
-- [ ] Bitstream generado sin violaciones de timing.
+- [x] El MCDMA tiene 4 canales MM2S y 4 canales S2MM.
+- [x] La FIFO propaga `TDEST` (4 bits) y `TLAST`.
+- [x] Los tres maestros del MCDMA ven la DDR en el Address Editor.
+- [x] Las 8 interrupciones llegan a `IRQ_F2P[7:0]` en el orden de la tabla.
+- [x] Las listas y el `hog.conf` regenerados con los botones de Hog están en un commit.
+- [x] `Products/mcdma_bd_wrapper.xsa` existe y viene de un build limpio.
+- [x] Bitstream generado sin violaciones de timing.
