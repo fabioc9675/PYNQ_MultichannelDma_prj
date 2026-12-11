@@ -9,7 +9,7 @@ etapas siguientes son **cambios numerados** sobre ese archivo.
 | 1 | Un canal (TX1 → RX1) en loopback, por polling. API del driver, sideband `TID`/`TUSER`/`TDEST` | ✅ verificada en la placa |
 | 2 | Los 4 canales a la vez, por polling: cada paquete cae en su canal RX | ✅ verificada en la placa |
 | 3 | Interrupciones por canal (GIC 61..68) y coalescing | ✅ verificada en la placa, con el experimento |
-| 4 | Scheduler WRR (pesos) y carga desigual entre canales | ⏳ experimento A verificado en la placa |
+| 4 | Scheduler WRR (pesos) y carga desigual entre canales | ✅ verificada en la placa (A, B, B2) |
 
 ## 3.0 Preparar el workspace
 
@@ -3573,7 +3573,26 @@ ch4 finished at 1734 us
 |---|---|---|---|---|
 | B2 | 4, 1, 1, 1 | 16, 16, 16, 16 | `1` ×(≈8), luego `2 3 4 1 1 1 1 2 3 4 …` hasta agotar el canal 1, luego `2 3 4 …` | Las ráfagas de 4 del WRR, ya sin el efecto de arranque |
 
-Pega la salida de A y, si quieres, de B, B2, C y D. Con eso cerramos la etapa. Al final vuelve a las
+Resultado de B2 en la PYNQ-Z2 (`PASS: 64 packets`, 0 errores):
+
+```
+Arrival order at S2MM (channel of each packet):
+  1 1 1 1 1 1 1 1 2 3 4 1 1 1 1 2 3 4 1 1 1 1 2 3 4 2 3 4 2 3 4 ... 2 3 4
+ch1 finished at 1187 us
+ch2 finished at 3334 us
+ch3 finished at 3388 us
+ch4 finished at 3441 us
+```
+
+- Tras la ventaja de arranque (8 paquetes, igual que en B), aparece el WRR de manual:
+  **`2 3 4 1 1 1 1`**. Mientras los 4 canales compiten, el canal 1 recibe 4 de cada 7 paquetes
+  (57 % del stream) y cada uno de los otros 1 de cada 7 (14 %).
+- Cuando el canal 1 se queda sin descriptores (paquete 22), pierde su turno y los otros tres
+  vuelven al *round robin* `2 3 4`.
+- El ritmo total no cambia (~53 µs por paquete): el scheduler **reparte** el ancho de banda,
+  no lo aumenta.
+
+C y D quedan como ejercicio opcional. Con eso cerramos la etapa. Al final vuelve a las
 tablas de A.
 
 Si falla:
@@ -3591,9 +3610,9 @@ Si falla:
 - [x] `TX_WRR` tras el reset es `0x11111111` y cambia con `Weight`.
 - [x] Experimento A: *round robin* `1 2 3 4 …` tras un arranque `1 1 1 1` del canal 1; ~53 µs por paquete.
 - [x] Experimento B (peso 4 en el canal 1): termina en 444 µs, pero sus 8 paquetes salen en el arranque.
-- [ ] Experimento B2 (16 paquetes por canal): ráfagas `1 1 1 1` intercaladas con `2 3 4`.
+- [x] Experimento B2 (16 paquetes por canal): ráfagas `1 1 1 1` intercaladas con `2 3 4`, el canal 1 con 4 de cada 7 paquetes.
 - [ ] (Opcional) C y D: carga desigual con pesos iguales y con peso 15.
-- [ ] `check_data` con 0 errores y `PASS`.
+- [x] `check_data` con 0 errores y `PASS`.
 
 <details>
 <summary><b>Archivo completo de referencia — etapa 4 (<code>main.c</code>)</b></summary>

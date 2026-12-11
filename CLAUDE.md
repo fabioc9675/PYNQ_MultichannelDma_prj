@@ -88,7 +88,7 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
 - [x] `docs/00_teoria_mcdma.md`, `docs/01_entorno_hog.md`, `docs/02_block_design.md`.
 - [x] Block design `mcdma_bd` (hecho por el usuario; revisado: MCDMA 4+4, FIFO TDEST 4/TID 8/TUSER 16, IRQ 61..68, MCDMA en `0x43C0_0000`).
 - [x] Bitstream + XSA: build limpio `mcdma-v0.0.1-FDEF818` (WNS +1.01 ns, 12 % LUT), `Products/mcdma_bd_wrapper.xsa`.
-- [ ] Guía Vitis por etapas (`docs/03_vitis_baremetal.md`): 1 canal → 4 canales por polling →
+- [x] Guía Vitis por etapas (`docs/03_vitis_baremetal.md`): 1 canal → 4 canales por polling →
       interrupciones por canal → scheduler/carga desigual.
   - [x] Etapa 1 (canal 1, polling) verificada en la placa: 8/8, `TDEST 0`, `TID 1`, `TUSER 0..7`.
         `TDEST` = canal − 1. `XMcDma_BdGetSts`/`TxBdGetSts` no enmascaran (estado + bytes); STATUS
@@ -102,10 +102,10 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         `0xFF0400A1`/`0xFF0401A1`, SR con Delay=1 (vence aunque su IRQ esté apagada). GIC por nivel
         (`0x1`), `XMcdma_ChanIntrHandler` con el canal como argumento. El CCR no copia al CR.
         Experimento hecho: umbral 16 → TIMEOUT 0 IRQs; con DELAY_MASK → 1 IRQ por canal (CR 0xFF1000E1).
-  - [ ] Etapa 4 (WRR + carga desigual): experimento A verificado (`1 1 1 1` de arranque: el scheduler
+  - [x] Etapa 4 (WRR + carga desigual): experimento A verificado (`1 1 1 1` de arranque: el scheduler
         decide al leer descriptores, que van por delante de los datos; luego RR; ~53 µs/16 KB ≈ 306 MB/s).
         B (peso 4): ch1 saca sus 8 paquetes solo en el arranque (444 µs); la ventaja crece con el peso,
-        no es cola fija. Falta B2 (16 paquetes/canal) para ver ráfagas 1111 intercaladas. WRR según el HDL del IP:
+        no es cola fija. B2 (16 paquetes/canal): `2 3 4 1 1 1 1`, ch1 con 4/7 del stream. C y D opcionales. WRR según el HDL del IP:
         peso 1..15 en TX_WRR (0x18, 4 bits/canal, reset 0x11111111), cuenta **paquetes** (SOF),
         recarga por ronda; solo entran canales activos al empezar la ronda. Paquetes de 16 KB,
         coalescing 1 y log de llegadas en el handler RX; experimentos A–D con `Weight[]`/`NumPkts[]`.
