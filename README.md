@@ -51,15 +51,17 @@ se regenera siempre desde `Top/` y `BD/`).
 
 ```
 Hog/                 Submódulo Hog (CERN), fijado a v10.58.0
-Top/mcdma/           Definición del proyecto para Hog
+Top/mcdma/           Proyecto Hog de la iteración 1 (loopback)
   hog.conf           Part, board, propiedades de síntesis/implementación
   list/*.src         Lista de fuentes que Hog añade al proyecto
   post-bitstream.tcl Copia el XSA a Products/
+Top/mcdma_ramp/      Proyecto Hog de la iteración 2 (rampas en el PL)
 BD/                  Block design (.bd y wrapper VHDL versionados)
 boards/              Board files PYNQ-Z2 (para no depender de la instalación)
 tcl/vivado_init.tcl  Registra boards/ en el Vivado que lanza hog.sh
 hog.sh               Ejecuta Hog con Vivado 2022.2 (Git Bash)
-src/                 HDL propio (VHDL)
+src/                 HDL propio (VHDL): axis_ramp.vhd
+sim/                 Testbench de axis_ramp y su script (xsim)
 Vitis/               Workspace Vitis: platform.tcl, app.tcl, run.tcl
 PYNQ/                get_overlay.sh (extrae .bit + .hwh del XSA) y el notebook
 docs/                Guía paso a paso
@@ -74,3 +76,4 @@ Carpetas generadas (ignoradas): `Projects/`, `bin/`, `Products/`, `Vitis/mcdma_p
 3. [Block design (lo haces tú)](docs/02_block_design.md)
 4. [Aplicación Vitis bare-metal por etapas](docs/03_vitis_baremetal.md) ([Vitis/README.md](Vitis/README.md))
 5. [PYNQ: el mismo MCDMA desde Python](docs/04_pynq.md)
+6. [Iteración 2: rampas en el PL → S2MM (hardware)](docs/05_rampas_pl.md)

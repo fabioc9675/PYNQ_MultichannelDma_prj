@@ -118,13 +118,29 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         2,6 ms de latencia de Python (MMIO + invalidate) para 8 KB.
   - [x] Etapa 3 PYNQ celda 6 (4 canales) verificada; cada `invalidate()`+lectura cuesta ~250 µs (resolución del polling).
   - [x] Celda 7 (WRR peso 4, 16×64 KB/canal): ch1 termina en 5,3 ms de 15,3; 273 MB/s con polling.
-- [ ] **Iteración 2 (acordada):** rampas generadas en el PL → S2MM → PS, como el intento previo
-      del usuario `C:\GitHub\mcdma_linux_test\BD\mcdma_pynq\pynq_bd\pynq_bd.bd` (8 `axis_ramp` a
-      40 MHz → AXIS Interconnect 8:1 arbitrando por TLAST → MCDMA S2MM, canal = `TDEST`).
-      Ese diseño fallaba sobre todo porque `VHDL/axis_ramp.vhd` nunca baja `tlast_reg` (tras el
-      1.er paquete cada palabra es un paquete) y `TVALID` está fijo a 1. Aquí: 4 rampas VHDL
-      corregidas (TLAST solo en la última palabra, `TVALID` con enable, 32 bits), reutilizando el
-      software RX de la iteración 1.
+- [ ] **Iteración 2 (en curso):** rampas generadas en el PL → S2MM → PS. Guía `docs/05_rampas_pl.md`.
+      Intento previo del usuario (`C:\GitHub\mcdma_linux_test`): `axis_ramp.vhd` nunca bajaba
+      `tlast_reg` y tenía `TVALID` fijo a 1. Diseño acordado:
+      - Proyecto Hog **nuevo** `Top/mcdma_ramp` (BD `mcdma_ramp_bd`, XSA
+        `Products/mcdma_ramp_bd_wrapper.xsa`); `mcdma` queda intacto. Todo a FCLK0 100 MHz.
+      - MCDMA **solo S2MM** (4 canales), IRQ `s2mm_ch1..4` → `IRQ_F2P[3:0]` = **GIC 61..64**.
+      - `src/axis_ramp.vhd` (lo escribe el usuario desde la guía; module reference): generics
+        `CHANNEL`, `PKT_WORDS` (512); `TDATA` = canal[31:28] & muestra[27:0] continua,
+        `TUSER` = nº de paquete, `TDEST` = canal − 1, `TID` = canal; ADC: muestra cada `periodo`
+        ciclos, si la salida está llena se pierde y cuenta `overflow` (8 bits, satura). Enable
+        arranca de cero; al quitarlo termina el paquete. `ctrl` = 32 bits del GPIO:
+        `[3:0]` enables, `[31:16]` periodo.
+      - Testbench `sim/tb_axis_ramp.vhd` + `sim/run_tb_axis_ramp.sh` (xsim 2022.2): PASS; detecta
+        los mutantes TLAST pegado y salida sin respetar TREADY.
+      - Rampa → **AXIS Data FIFO 2048 en modo paquete** (si no, una rampa lenta retiene el switch
+        hasta su TLAST y las otras se desbordan) → **AXI4-Stream Switch 4:1**. Trampas vistas en el
+        HDL del switch: `M00` acepta por defecto solo `TDEST` 0..0 (el resto se descarta por decode
+        error) → High TDEST 0x3; por defecto arbitra cada palabra → ARB_ON_TLAST Yes, MAX_XFERS 0.
+      - AXI GPIO dual: ch1 salida → `ctrl` de las 4 rampas; ch2 entrada ← Concat de los 4 `overflow`.
+      - Etapas Vitis (guía `docs/06_…`, cuando haya bitstream): 1 rampa → 4 rampas → streaming
+        continuo con anillo de descriptores, bajando el periodo hasta ver overflow (stream ≤ 400 MB/s).
+  - [ ] HW: VHDL simulado ✅ (por Claude); falta que el usuario cree `src/axis_ramp.vhd`, `CREATE`,
+        BD, listas Hog y bitstream.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de

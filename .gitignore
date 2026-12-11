@@ -33,6 +33,12 @@ BD/mcdma_bd/hdl/*
 # Re-incluir los archivos deseados
 !BD/mcdma_bd/hdl/mcdma_bd_wrapper.vhd
 !BD/mcdma_bd/mcdma_bd.bd
+# Iteration 2: ramps block design (same rules)
+BD/mcdma_ramp_bd/*
+!BD/mcdma_ramp_bd/hdl/
+BD/mcdma_ramp_bd/hdl/*
+!BD/mcdma_ramp_bd/hdl/mcdma_ramp_bd_wrapper.vhd
+!BD/mcdma_ramp_bd/mcdma_ramp_bd.bd
 
 ## OS
 .DS_Store
