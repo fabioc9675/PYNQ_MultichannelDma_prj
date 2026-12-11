@@ -3516,8 +3516,9 @@ Cómo leerla:
   - Mientras el CPU arrancaba los canales 2–4 (unos µs), el canal 1 estaba solo. Cada ronda
     suya duraba lo que tarda leer un descriptor, mucho menos que un paquete de 16 KB, así que
     alcanzó a encolar 4 paquetes.
-  - Esta explicación es la más probable según el HDL; no la medimos por separado. El 4 sería la
-    profundidad de esa cola.
+  - Esta explicación es la más probable según el HDL; no la medimos por separado. El 4 **no** es
+    una profundidad fija de cola: en el experimento B el canal 1 alcanzó a sacar sus 8 paquetes
+    solo (ver abajo).
 - **El final es `2 3 4 2 3 4 …`**: el canal 1 terminó antes (1080 µs) porque arrancó con 3
   paquetes de ventaja. Un canal sin descriptores pierde su turno, y los otros tres se reparten
   el stream.
@@ -3548,7 +3549,31 @@ Lo que deberían mostrar juntos:
 - En el ADC de la iteración 2 esto equivale a dar prioridad a un canal rápido sin dejar
   "hambrientos" a los lentos.
 
-Pega la salida de A y, si quieres, de B, C y D. Con eso cerramos la etapa. Al final vuelve a las
+Resultado de B en la PYNQ-Z2 (`TX_WRR programmed: 0x11111114`, `PASS`, 0 errores):
+
+```
+Arrival order at S2MM (channel of each packet):
+  1 1 1 1 1 1 1 1 2 3 4 2 3 4 2 3 4 2 3 4 2 3 4 2 3 4 2 3 4 2 3 4
+ch1 finished at 444 us
+ch2 finished at 1626 us
+ch3 finished at 1680 us
+ch4 finished at 1734 us
+```
+
+- El canal 1 envió sus **8 paquetes solo**: con peso 4, dos rondas en las que solo él estaba
+  activo le bastaron para agotar su cadena antes de que entraran los canales 2–4. Termina en
+  444 µs (en A, 1080 µs): el peso sí le dio el ancho de banda, pero no vemos ráfagas `1 1 1 1`
+  intercaladas con `2 3 4`.
+- La ventaja de arranque (A: 4 paquetes, B: 8) **no es una cola fija de 4**: crece con el peso,
+  como si el canal 1 tuviera unas pocas **rondas** a solas mientras el CPU arranca los demás.
+- Para ver el intercalado de verdad, el canal 1 necesita más paquetes que esa ventaja:
+  experimento **B2**.
+
+| # | `Weight` (ch1..4) | `NumPkts` (ch1..4) | Orden esperado | Qué enseña |
+|---|---|---|---|---|
+| B2 | 4, 1, 1, 1 | 16, 16, 16, 16 | `1` ×(≈8), luego `2 3 4 1 1 1 1 2 3 4 …` hasta agotar el canal 1, luego `2 3 4 …` | Las ráfagas de 4 del WRR, ya sin el efecto de arranque |
+
+Pega la salida de A y, si quieres, de B, B2, C y D. Con eso cerramos la etapa. Al final vuelve a las
 tablas de A.
 
 Si falla:
@@ -3565,7 +3590,8 @@ Si falla:
 - [x] Compila sin warnings.
 - [x] `TX_WRR` tras el reset es `0x11111111` y cambia con `Weight`.
 - [x] Experimento A: *round robin* `1 2 3 4 …` tras un arranque `1 1 1 1` del canal 1; ~53 µs por paquete.
-- [ ] Experimento B (peso 4 en el canal 1): ráfagas de 4 del canal 1, que termina antes.
+- [x] Experimento B (peso 4 en el canal 1): termina en 444 µs, pero sus 8 paquetes salen en el arranque.
+- [ ] Experimento B2 (16 paquetes por canal): ráfagas `1 1 1 1` intercaladas con `2 3 4`.
 - [ ] (Opcional) C y D: carga desigual con pesos iguales y con peso 15.
 - [ ] `check_data` con 0 errores y `PASS`.
 
