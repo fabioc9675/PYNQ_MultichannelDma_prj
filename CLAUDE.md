@@ -102,6 +102,10 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         `0xFF0400A1`/`0xFF0401A1`, SR con Delay=1 (vence aunque su IRQ esté apagada). GIC por nivel
         (`0x1`), `XMcdma_ChanIntrHandler` con el canal como argumento. El CCR no copia al CR.
         Experimento hecho: umbral 16 → TIMEOUT 0 IRQs; con DELAY_MASK → 1 IRQ por canal (CR 0xFF1000E1).
+  - [ ] Etapa 4 (WRR + carga desigual) escrita y compilada, falta la placa. WRR según el HDL del IP:
+        peso 1..15 en TX_WRR (0x18, 4 bits/canal, reset 0x11111111), cuenta **paquetes** (SOF),
+        recarga por ronda; solo entran canales activos al empezar la ronda. Paquetes de 16 KB,
+        coalescing 1 y log de llegadas en el handler RX; experimentos A–D con `Weight[]`/`NumPkts[]`.
 - [ ] Guía PYNQ (`docs/04_pynq.md`) y notebook.
 - [ ] **Iteración 2 (acordada):** rampas generadas en el PL → S2MM → PS, como el intento previo
       del usuario `C:\GitHub\mcdma_linux_test\BD\mcdma_pynq\pynq_bd\pynq_bd.bd` (8 `axis_ramp` a
