@@ -7,8 +7,11 @@ Es la continuación de [PYNQ_DmaScatterGatter_prj](https://github.com/fabioc9675
 mismo flujo, mismas herramientas, ahora con 4 canales TX y 4 canales RX que comparten un stream
 y se distinguen por `TDEST`.
 
-- **Iteración 1:** aplicación bare-metal en **Vitis 2022.2**.
-- **Iteración 2:** el mismo bitstream controlado desde **PYNQ** (Python, Jupyter).
+- **Iteración 1:** loopback con 4 canales (`MM2S → FIFO → S2MM`), controlado primero desde una
+  aplicación bare-metal en **Vitis 2022.2** y después desde **PYNQ** (Python, Jupyter).
+- **Iteración 2:** 4 generadores de rampa en el PL → S2MM → PS: datos que nacen en la FPGA.
+- **Iteración 3:** el MCDMA desde **C en Linux** (espacio de usuario, sin driver del kernel):
+  primero en el Linux de PYNQ y después en **PetaLinux** con UIO.
 
 El proyecto de Vivado se versiona con [Hog](https://hog.readthedocs.io) (CERN), incluido como submódulo.
 

@@ -126,4 +126,12 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
       corregidas (TLAST solo en la última palabra, `TVALID` con enable, 32 bits), reutilizando el
       software RX de la iteración 1.
 
+- [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
+      librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
+      Vitis no sirve tal cual: guarda punteros de CPU en NXTDESC). Primero en el Linux de PYNQ
+      (`gcc` en la placa, `/dev/mem`, mismo bitstream); después en **PetaLinux**: registros por
+      UIO o `/dev/mem`, buffers en `reserved-memory` o u-dma-buf, deshabilitar el nodo del
+      `xilinx_dma` del kernel en `system-user.dtsi`, y 8 IRQs = 8 nodos UIO (o polling /
+      `TXINT_SER`/`RXINT_SER`). Sirve para el loopback y para las rampas.
+
 Actualiza esta sección al cerrar cada etapa.
