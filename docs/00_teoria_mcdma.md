@@ -144,3 +144,8 @@ Cada canal TX envía sus propios paquetes con un patrón que identifica al canal
 cada paquete llega al canal RX con el mismo número y que el `TDEST` guardado en el descriptor RX
 coincide. Luego experimentamos con el scheduler, con canales de distinta carga y con
 interrupciones por canal.
+
+Iteración 2: **datos generados en el PL**. Cambiamos el lado TX por 4 generadores de rampa en
+VHDL (uno por canal, cada uno con su `TDEST`) que entran por un AXIS Interconnect/Switch 4:1 que
+arbitra por `TLAST` hacia `S_AXIS_S2MM`. Es el caso real de un ADC multicanal: el PS solo recibe.
+El software de RX de la iteración 1 se reutiliza tal cual.

@@ -86,10 +86,17 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
 
 - [x] Repo creado (main + `v0.0.0` + `devFabian`), `./hog.sh CREATE mcdma` probado.
 - [x] `docs/00_teoria_mcdma.md`, `docs/01_entorno_hog.md`, `docs/02_block_design.md`.
-- [ ] Block design (lo hace el usuario, guiado por `docs/02_block_design.md`).
+- [x] Block design `mcdma_bd` (hecho por el usuario; revisado: MCDMA 4+4, FIFO TDEST 4/TID 8/TUSER 16, IRQ 61..68, MCDMA en `0x43C0_0000`).
 - [ ] Bitstream + XSA.
 - [ ] Guía Vitis por etapas (`docs/03_vitis_baremetal.md`): 1 canal → 4 canales por polling →
       interrupciones por canal → scheduler/carga desigual.
 - [ ] Guía PYNQ (`docs/04_pynq.md`) y notebook.
+- [ ] **Iteración 2 (acordada):** rampas generadas en el PL → S2MM → PS, como el intento previo
+      del usuario `C:\GitHub\mcdma_linux_test\BD\mcdma_pynq\pynq_bd\pynq_bd.bd` (8 `axis_ramp` a
+      40 MHz → AXIS Interconnect 8:1 arbitrando por TLAST → MCDMA S2MM, canal = `TDEST`).
+      Ese diseño fallaba sobre todo porque `VHDL/axis_ramp.vhd` nunca baja `tlast_reg` (tras el
+      1.er paquete cada palabra es un paquete) y `TVALID` está fijo a 1. Aquí: 4 rampas VHDL
+      corregidas (TLAST solo en la última palabra, `TVALID` con enable, 32 bits), reutilizando el
+      software RX de la iteración 1.
 
 Actualiza esta sección al cerrar cada etapa.
