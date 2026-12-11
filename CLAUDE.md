@@ -102,7 +102,9 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         `0xFF0400A1`/`0xFF0401A1`, SR con Delay=1 (vence aunque su IRQ esté apagada). GIC por nivel
         (`0x1`), `XMcdma_ChanIntrHandler` con el canal como argumento. El CCR no copia al CR.
         Experimento hecho: umbral 16 → TIMEOUT 0 IRQs; con DELAY_MASK → 1 IRQ por canal (CR 0xFF1000E1).
-  - [ ] Etapa 4 (WRR + carga desigual) escrita y compilada, falta la placa. WRR según el HDL del IP:
+  - [ ] Etapa 4 (WRR + carga desigual): experimento A verificado (`1 1 1 1` de arranque: el scheduler
+        decide al leer descriptores, que van por delante de los datos; luego RR; ~53 µs/16 KB ≈ 306 MB/s).
+        Falta B (peso 4). WRR según el HDL del IP:
         peso 1..15 en TX_WRR (0x18, 4 bits/canal, reset 0x11111111), cuenta **paquetes** (SOF),
         recarga por ronda; solo entran canales activos al empezar la ronda. Paquetes de 16 KB,
         coalescing 1 y log de llegadas en el handler RX; experimentos A–D con `Weight[]`/`NumPkts[]`.

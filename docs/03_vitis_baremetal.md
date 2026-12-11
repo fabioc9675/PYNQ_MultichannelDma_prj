@@ -9,7 +9,7 @@ etapas siguientes son **cambios numerados** sobre ese archivo.
 | 1 | Un canal (TX1 → RX1) en loopback, por polling. API del driver, sideband `TID`/`TUSER`/`TDEST` | ✅ verificada en la placa |
 | 2 | Los 4 canales a la vez, por polling: cada paquete cae en su canal RX | ✅ verificada en la placa |
 | 3 | Interrupciones por canal (GIC 61..68) y coalescing | ✅ verificada en la placa, con el experimento |
-| 4 | Scheduler WRR (pesos) y carga desigual entre canales | ⏳ guía escrita, falta la placa |
+| 4 | Scheduler WRR (pesos) y carga desigual entre canales | ⏳ experimento A verificado en la placa |
 
 ## 3.0 Preparar el workspace
 
@@ -3450,13 +3450,18 @@ xsct.bat -eval "setws .; app build -name mcdma_app"
 xsct.bat run.tcl
 ```
 
-### Qué esperar (predicción: aún no corrida en la placa)
+### Qué esperar
 
-Con las tablas por defecto (peso 1 en todos, 8 paquetes por canal), la salida debería tener
-esta forma. Los tiempos son aproximados, unos 41 µs por paquete:
+Salida obtenida en la PYNQ-Z2 con las tablas por defecto (experimento A: peso 1 en todos,
+8 paquetes por canal). Se recortaron líneas del registro de llegadas:
 
 ```
 === AXI MCDMA: WRR scheduler, 4 channels ===
+GIC: ch1 TX IRQ 61, RX IRQ 65
+GIC: ch2 TX IRQ 62, RX IRQ 66
+GIC: ch3 TX IRQ 63, RX IRQ 67
+GIC: ch4 TX IRQ 64, RX IRQ 68
+Coalescing: 1 interrupt every 1 packets per channel
 TX_WRR after reset: 0x11111111
 ch1: weight 1, 8 packets of 16384 bytes
 ch2: weight 1, 8 packets of 16384 bytes
@@ -3464,30 +3469,65 @@ ch3: weight 1, 8 packets of 16384 bytes
 ch4: weight 1, 8 packets of 16384 bytes
 TX_WRR programmed:  0x11111111
 ch1: TX 8 BDs in 8 IRQs | RX 8 BDs in 8 IRQs | wrong TID/TDEST 0
-...
+ch2: TX 8 BDs in 8 IRQs | RX 8 BDs in 8 IRQs | wrong TID/TDEST 0
+ch3: TX 8 BDs in 8 IRQs | RX 8 BDs in 8 IRQs | wrong TID/TDEST 0
+ch4: TX 8 BDs in 8 IRQs | RX 8 BDs in 8 IRQs | wrong TID/TDEST 0
 Arrival order at S2MM (channel of each packet):
-  1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4
-  #1: ch1 pkt 0 at 45 us
-  #2: ch2 pkt 0 at 86 us
+  1 1 1 1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4 2 3 4 2 3 4 2 3 4
+  #1: ch1 pkt 0 at 64 us
+  #2: ch1 pkt 1 at 115 us
+  #3: ch1 pkt 2 at 169 us
+  #4: ch1 pkt 3 at 222 us
+  #5: ch2 pkt 0 at 275 us
+  #6: ch3 pkt 0 at 328 us
+  #7: ch4 pkt 0 at 382 us
+  #8: ch1 pkt 4 at 435 us
   ...
-ch1 finished at ~1200 us
-...
+  #20: ch1 pkt 7 at 1080 us
+  #21: ch2 pkt 4 at 1136 us
+  ...
+  #32: ch4 pkt 7 at 1725 us
+ch1 finished at 1080 us
+ch2 finished at 1617 us
+ch3 finished at 1670 us
+ch4 finished at 1725 us
+MM2S: CCR 0x00010001 CSR 0x00000002 CHEN 0x0000000F
+S2MM: CCR 0x00010101 CSR 0x00000002 CHEN 0x0000000F
+ch1: MM2S CR 0xFF0100A1 SR 0x00010041 | S2MM CR 0xFF0101A1 SR 0x00010141
+ch2: MM2S CR 0xFF0100A1 SR 0x00010041 | S2MM CR 0xFF0101A1 SR 0x00010141
+ch3: MM2S CR 0xFF0100A1 SR 0x00010041 | S2MM CR 0xFF0101A1 SR 0x00010141
+ch4: MM2S CR 0xFF0100A1 SR 0x00010041 | S2MM CR 0xFF0101A1 SR 0x00010141
+check_data ch1: 0 errors
+check_data ch2: 0 errors
+check_data ch3: 0 errors
 check_data ch4: 0 errors
 PASS: 32 packets on 4 channels
 ```
 
-Qué mirar:
+Cómo leerla:
 
-- **El orden `1 2 3 4 1 2 3 4 …`**: con peso 1, cada canal envía un paquete y le pasa el turno
-  al siguiente. Es un *round robin* puro, y los 4 canales terminan casi a la vez.
-- **El comienzo puede ser `1 1 2 3 4 …`**: el canal 1 arranca unos microsegundos antes que los
-  demás. Si la primera ronda empieza cuando solo él está activo, esa ronda es solo suya. Es la
-  regla de "solo entran los canales activos al empezar la ronda". La placa dirá cuál de los dos
-  pasa.
-- **`8 BDs in 8 IRQs`**: con coalescing 1, una interrupción por paquete. Si ves alguna menos,
-  dos paquetes terminaron antes de que el CPU atendiera la primera (como en la etapa 3).
-- **Los tiempos** suben unos 41 µs por paquete: el stream de 32 bits a 100 MHz es el cuello de
-  botella.
+- **Del paquete 5 al 23 es *round robin* puro, `1 2 3 4`**: con peso 1, cada canal envía un
+  paquete y le pasa el turno al siguiente.
+- **El comienzo es `1 1 1 1`**: el canal 1 envió **4 paquetes solo** antes de que entraran los
+  demás. Yo predije como mucho `1 1`, y la diferencia enseña algo.
+  - El scheduler **no decide cuando salen los datos, sino cuando se lee el descriptor**: el HDL
+    avanza con `mm2s_new_curdesc_wren`.
+  - El motor SG lee descriptores **por delante** de los datos y deja los comandos en cola.
+  - Mientras el CPU arrancaba los canales 2–4 (unos µs), el canal 1 estaba solo. Cada ronda
+    suya duraba lo que tarda leer un descriptor, mucho menos que un paquete de 16 KB, así que
+    alcanzó a encolar 4 paquetes.
+  - Esta explicación es la más probable según el HDL; no la medimos por separado. El 4 sería la
+    profundidad de esa cola.
+- **El final es `2 3 4 2 3 4 …`**: el canal 1 terminó antes (1080 µs) porque arrancó con 3
+  paquetes de ventaja. Un canal sin descriptores pierde su turno, y los otros tres se reparten
+  el stream.
+- **Unos 53 µs por paquete, no 41**: 16384 B / 53,5 µs ≈ **306 MB/s**, un 77 % del teórico del
+  stream (400 MB/s). El stream no es el cuello de botella. Lo es la memoria: el MM2S lee y el
+  S2MM escribe a la vez por HP0, en ráfagas de 16 × 4 B = 64 B, cada una con la latencia de la
+  DDR.
+- **`8 BDs in 8 IRQs`** y **CR `0xFF0100A1`** (coalescing `0x01`): una interrupción por paquete.
+  El SR `0x0001_0041` tiene otra vez el bit 6 (Delay) en 1, como en la etapa 3.
+- **`TX_WRR` = `0x11111111`** tras el reset, como dice el HDL (peso 1 en los 8 canales posibles).
 
 ### Experimentos
 
@@ -3497,7 +3537,7 @@ canal:
 | # | `Weight` (ch1..4) | `NumPkts` (ch1..4) | Orden esperado | Qué enseña |
 |---|---|---|---|---|
 | A | 1, 1, 1, 1 | 8, 8, 8, 8 | `1 2 3 4 1 2 3 4 …` | La referencia: reparto equitativo |
-| B | 4, 1, 1, 1 | 8, 8, 8, 8 | `1 1 1 1 2 3 4 1 1 1 1 2 3 4 2 3 4 …` | El peso da ancho de banda: el canal 1 termina hacia la mitad, los demás al final |
+| B | 4, 1, 1, 1 | 8, 8, 8, 8 | `1 1 1 1 2 3 4 1 1 1 1 2 3 4 2 3 4 …` (el arranque puede alargar la primera ráfaga, como en A) | El peso da ancho de banda: el canal 1 termina hacia la mitad, los demás al final |
 | C | 1, 1, 1, 1 | 16, 2, 2, 2 | `1 2 3 4 1 2 3 4 1 1 1 …` | Carga desigual con pesos iguales: los canales pequeños no esperan al grande, terminan en los primeros ~8 paquetes |
 | D | 15, 1, 1, 1 | 16, 2, 2, 2 | `1` ×15, `2 3 4 1 2 3 4` | El costo de un peso alto: los canales pequeños esperan ~15 × 41 µs antes de su primer paquete |
 
@@ -3522,9 +3562,9 @@ Si falla:
 
 ### Checklist de la etapa 4
 
-- [ ] Compila sin warnings.
-- [ ] `TX_WRR` tras el reset es `0x11111111` y cambia con `Weight`.
-- [ ] Experimento A: orden *round robin* `1 2 3 4 …`, los 4 canales terminan casi a la vez.
+- [x] Compila sin warnings.
+- [x] `TX_WRR` tras el reset es `0x11111111` y cambia con `Weight`.
+- [x] Experimento A: *round robin* `1 2 3 4 …` tras un arranque `1 1 1 1` del canal 1; ~53 µs por paquete.
 - [ ] Experimento B (peso 4 en el canal 1): ráfagas de 4 del canal 1, que termina antes.
 - [ ] (Opcional) C y D: carga desigual con pesos iguales y con peso 15.
 - [ ] `check_data` con 0 errores y `PASS`.
