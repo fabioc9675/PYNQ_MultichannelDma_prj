@@ -1,0 +1,95 @@
+# Instrucciones para Claude en este repo
+
+Proyecto de aprendizaje: **AXI MCDMA** (DMA multicanal, 4 canales TX + 4 canales RX) en la
+**PYNQ-Z2** (`xc7z020clg400-1`), con Vivado/Vitis **2022.2**, Hog (submódulo, v10.58.0),
+primero en Vitis bare-metal y luego en PYNQ (Python).
+
+Es la continuación de `C:\GitHub\PYNQ_DmaScatterGatter_prj`
+(https://github.com/fabioc9675/PYNQ_DmaScatterGatter_prj), que ya está terminado: AXI DMA en modo SG,
+3 etapas en Vitis y 3 en PYNQ, todas verificadas en la placa. **Úsalo como referencia** de
+estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/04_pynq.md`,
+`Vitis/dma_sg_app/src/main.c`, `PYNQ/dma_sg.ipynb`).
+
+## Cómo trabajamos (metodología)
+
+- **Idioma:** conversación y documentos en **español**. **Mensajes de commit, tags y PRs en
+  inglés.**
+- **Rama:** se trabaja en **`devFabian`**, nunca en `main`. Haz commit cuando el usuario lo pida
+  o al cerrar una etapa verificada en la placa; **push solo cuando el usuario lo pida**.
+- **Hardware:** el usuario hace el block design **él mismo** en la GUI. Claude guía paso a paso
+  (`docs/02_block_design.md`), revisa cada paso cuando el usuario lo reporta (capturas, `.bd`,
+  logs, Address Editor) y no crea ni edita el `.bd`.
+- **HDL en VHDL.** El top es el wrapper VHDL del BD, versionado en su lugar:
+  `BD/mcdma_bd/hdl/mcdma_bd_wrapper.vhd` (desbloqueado en `.gitignore`), listado en Hog con
+  `top=mcdma_bd_wrapper`.
+- **Código por etapas en la guía:** el usuario no quiere pensar el código: Claude escribe en
+  `docs/` el código C (o Python) **listo para copiar, por etapas y por cambios numerados**
+  ("Cambio 1 — …, pega esto debajo de …"), con la salida esperada y el archivo completo de
+  referencia en un `<details>`. **El usuario lo escribe** en `main.c` / el notebook. Claude no
+  edita sus archivos fuente salvo que lo pida explícitamente.
+- **Verificar antes de entregar:** compilar el código C de referencia con el toolchain de Vitis
+  (`arm-none-eabi-gcc -mcpu=cortex-a9 -mfpu=vfpv3 -mfloat-abi=hard -specs=Xilinx.spec`,
+  `lscript.ld`, `-lxil`) y probar el Python contra un modelo simulado del DMA cuando no hay placa.
+  Decir siempre qué se probó y qué no.
+- **Las etapas se cierran con la salida real de la placa**: el usuario pega la salida de la UART
+  o del notebook; Claude la interpreta, marca el checklist de la guía y hace commit.
+
+## Entorno: no tocar nada fuera del repo
+
+- **Nunca** modificar la instalación de Xilinx, el perfil de Vivado (`%APPDATA%`) ni variables de
+  entorno de Windows. Todo lo necesario vive en el repo.
+- El shell del usuario es **Git Bash**. Indica siempre en qué shell va cada comando.
+- Vivado por línea de comandos con **`./hog.sh`** (pone Vivado 2022.2 en el PATH solo para su
+  proceso y carga `tcl/vivado_init.tcl`, que registra `boards/`):
+  - `./hog.sh CREATE mcdma`
+  - `./hog.sh WORKFLOW -recreate mcdma` (bitstream + XSA; el hook `Top/mcdma/post-bitstream.tcl`
+    copia el XSA a `Products/mcdma_bd_wrapper.xsa`).
+- **Pregunta quién corre Vivado** antes de lanzar un build: si el usuario tiene la GUI o un
+  WORKFLOW abiertos sobre `Projects/mcdma`, dos procesos chocan (`Failed to remove directory
+  mcdma.runs`). Normalmente el usuario corre los builds y pega el log.
+- Hog: commit antes del WORKFLOW (si no, versión 0); cierra la GUI antes de `-recreate`;
+  **nunca** `source Hog/Tcl/launch.tcl` desde la GUI (llama a `exit`). Las listas `.src` y
+  `hog.conf` se regeneran con los botones de Hog en la GUI.
+- Vitis classic 2022.2 por XSCT desde `Vitis/`: en Git Bash usar **`xsct.bat`** (no `xsct`; no
+  existe `-nodisp`). `platform.tcl` → `app.tcl` → compilar con
+  `xsct.bat -eval "setws .; app build -name mcdma_app"` → `xsct.bat run.tcl` (JTAG, UART 115200).
+- PYNQ: `./PYNQ/get_overlay.sh` extrae `mcdma.bit` + `mcdma.hwh` del XSA a `Products/pynq/`;
+  se copian a `~/jupyter_notebooks/mcdma/` en la placa (usuario `xilinx`). La placa tiene
+  PYNQ 3.x.
+
+## Lecciones del proyecto SG que aplican aquí
+
+- El **coalescing cuenta paquetes** (descriptores con EOF), no descriptores. Si un paquete ocupa
+  varios descriptores y el umbral es mayor que el número de paquetes, la interrupción nunca llega.
+- `XAxiDma_BdGetSts` enmascara la longitud; para bytes usa `GetActualLength`. Revisa en el driver
+  (`C:\Xilinx\Vitis\2022.2\data\embeddedsw\XilinxProcessorIPLib\drivers\mcdma_v1_7`) qué devuelve
+  cada macro antes de escribir la salida esperada.
+- Caché: *flush* de buffers TX y descriptores antes de arrancar; *invalidate* de RX y
+  descriptores antes de leerlos.
+- PYNQ: no usar `ol.<ip>` del DMA (carga el driver de PYNQ, solo modo simple); ir con `MMIO` y
+  `ol.ip_dict[...]["phys_addr"]`. En `ip_dict` el PS no tiene `phys_addr`. `pynq.Interrupt`
+  necesita un `axi_intc`; con interrupciones directas a `IRQ_F2P` en PYNQ se hace polling.
+  `loaded.xclbin` lo genera PYNQ (ignorado en `PYNQ/.gitignore`).
+
+## Diseño de este proyecto
+
+- BD `mcdma_bd`: ZYNQ7 PS (HP0 64 bits, FCLK0 100 MHz, IRQ_F2P), **AXI MCDMA** (axi_mcdma v1.1;
+  el usuario lo eligió en lugar del multicanal heredado del AXI DMA) con 4 MM2S + 4 S2MM,
+  length width 23, datos 32 bits, scheduler WRR, interrupciones por canal.
+- Loopback `M_AXIS_MM2S → AXIS Data FIFO (1024) → S_AXIS_S2MM`; la FIFO **debe propagar `TDEST`**
+  (4 bits), además de TLAST, TID (8) y TUSER (16).
+- Interrupciones: Concat de 8 → `IRQ_F2P[7:0]`: mm2s_ch1..4 = GIC 61..64, s2mm_ch1..4 = 65..68.
+- Teoría y offsets (registros comunes/por canal, descriptor con SOF/EOF en bits 31/30, sideband
+  con TDEST en RX) en `docs/00_teoria_mcdma.md`, verificados contra `xmcdma_hw.h`.
+
+## Estado
+
+- [x] Repo creado (main + `v0.0.0` + `devFabian`), `./hog.sh CREATE mcdma` probado.
+- [x] `docs/00_teoria_mcdma.md`, `docs/01_entorno_hog.md`, `docs/02_block_design.md`.
+- [ ] Block design (lo hace el usuario, guiado por `docs/02_block_design.md`).
+- [ ] Bitstream + XSA.
+- [ ] Guía Vitis por etapas (`docs/03_vitis_baremetal.md`): 1 canal → 4 canales por polling →
+      interrupciones por canal → scheduler/carga desigual.
+- [ ] Guía PYNQ (`docs/04_pynq.md`) y notebook.
+
+Actualiza esta sección al cerrar cada etapa.
