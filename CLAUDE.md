@@ -109,7 +109,7 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         peso 1..15 en TX_WRR (0x18, 4 bits/canal, reset 0x11111111), cuenta **paquetes** (SOF),
         recarga por ronda; solo entran canales activos al empezar la ronda. Paquetes de 16 KB,
         coalescing 1 y log de llegadas en el handler RX; experimentos A–D con `Weight[]`/`NumPkts[]`.
-- [x] Guía PYNQ (`docs/04_pynq.md`) verificada en la placa (falta versionar el notebook `PYNQ/mcdma.ipynb`): guía escrita (3 etapas, 7 celdas; probada contra un
+- [x] Guía PYNQ (`docs/04_pynq.md`) verificada en la placa; notebook en `PYNQ/mcdma.ipynb`: guía escrita (3 etapas, 7 celdas; probada contra un
       modelo simulado del MCDMA en el PC, falta la placa). `run_loopback({canal: paquetes}, bytes,
       weights)` sirve para todas las etapas y libera la CMA al final.
   - [x] Etapa 1 PYNQ verificada: tras el reset CCR 0x00010000/0x00010100 (valor de reset, no copia del CR),
