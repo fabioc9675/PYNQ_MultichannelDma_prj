@@ -109,7 +109,7 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         peso 1..15 en TX_WRR (0x18, 4 bits/canal, reset 0x11111111), cuenta **paquetes** (SOF),
         recarga por ronda; solo entran canales activos al empezar la ronda. Paquetes de 16 KB,
         coalescing 1 y log de llegadas en el handler RX; experimentos A–D con `Weight[]`/`NumPkts[]`.
-- [ ] Guía PYNQ (`docs/04_pynq.md`) y notebook: guía escrita (3 etapas, 7 celdas; probada contra un
+- [x] Guía PYNQ (`docs/04_pynq.md`) verificada en la placa (falta versionar el notebook `PYNQ/mcdma.ipynb`): guía escrita (3 etapas, 7 celdas; probada contra un
       modelo simulado del MCDMA en el PC, falta la placa). `run_loopback({canal: paquetes}, bytes,
       weights)` sirve para todas las etapas y libera la CMA al final.
   - [x] Etapa 1 PYNQ verificada: tras el reset CCR 0x00010000/0x00010100 (valor de reset, no copia del CR),
@@ -117,6 +117,7 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
   - [x] Etapa 2 PYNQ verificada: canal 1, 8 RX `0x8C000400`, TID 1 TDEST 0 TUSER 0..7, mismos CR/SR que Vitis;
         2,6 ms de latencia de Python (MMIO + invalidate) para 8 KB.
   - [x] Etapa 3 PYNQ celda 6 (4 canales) verificada; cada `invalidate()`+lectura cuesta ~250 µs (resolución del polling).
+  - [x] Celda 7 (WRR peso 4, 16×64 KB/canal): ch1 termina en 5,3 ms de 15,3; 273 MB/s con polling.
 - [ ] **Iteración 2 (acordada):** rampas generadas en el PL → S2MM → PS, como el intento previo
       del usuario `C:\GitHub\mcdma_linux_test\BD\mcdma_pynq\pynq_bd\pynq_bd.bd` (8 `axis_ramp` a
       40 MHz → AXIS Interconnect 8:1 arbitrando por TLAST → MCDMA S2MM, canal = `TDEST`).

@@ -443,15 +443,29 @@ polling de Python alcanza a ver **cuándo termina cada canal**. En total son 4 M
 run_loopback({1: 16, 2: 16, 3: 16, 4: 16}, 64 * 1024, weights={1: 4, 2: 1, 3: 1, 4: 1})
 ```
 
-Qué esperar (predicción, a partir de lo medido en Vitis):
+Salida obtenida en la PYNQ-Z2:
 
-- Los 4 canales completos y `PASS`.
-- **El canal 1 termina mucho antes**, en torno a un tercio del tiempo total. Desde Python no
-  vemos el orden de los paquetes, pero sí su efecto: el canal 1 se lleva 4 de cada 7 paquetes
-  mientras compite. Los canales 2–4 terminan casi juntos al final.
-- **Unos 300 MB/s**: el mismo cuello de botella de memoria que medimos en Vitis (~306 MB/s). El
-  número incluye la latencia del polling, pero con 4 MB pesa poco.
-- **`TX_WRR 0x11111114`**.
+```
+ch1: TX 16/16  RX 16/16  finished     5332 us  wrong TID/TDEST 0  DMA errors 0  data errors 0
+ch2: TX 16/16  RX 16/16  finished    14463 us  wrong TID/TDEST 0  DMA errors 0  data errors 0
+ch3: TX 16/16  RX 16/16  finished    14806 us  wrong TID/TDEST 0  DMA errors 0  data errors 0
+ch4: TX 16/16  RX 16/16  finished    15349 us  wrong TID/TDEST 0  DMA errors 0  data errors 0
+4194304 bytes in 15349 us -> 273 MB/s (includes Python polling)
+MM2S: CCR 0x00010001  CSR 0x00000002 Idle  CHEN 0x0000000F  ERR 0x00000000
+S2MM: CCR 0x00010101  CSR 0x00000002 Idle  CHEN 0x0000000F  ERR 0x00000000
+TX_WRR 0x11111114
+...
+PASS
+```
+
+- **El canal 1 termina en 5,3 ms**, un tercio del total. Desde Python no vemos el orden de los
+  paquetes, pero sí su efecto. En el experimento B2 de Vitis el canal 1 terminaba en el paquete
+  22 de 64: 22/64 × ~14 ms ≈ 4,8 ms, que encaja con la resolución de ~1 ms del polling.
+- **Los canales 2–4 terminan juntos al final** (14,5–15,3 ms). Las diferencias entre ellos son
+  del orden de una vuelta de polling.
+- **273 MB/s** con el polling incluido, frente a los ~306 MB/s de Vitis. 4 MB a 306 MB/s son
+  13,7 ms; el resto (~1,6 ms) es el arranque desde Python y la última vuelta del polling.
+- **`TX_WRR 0x11111114`**: peso 4 en el canal 1.
 
 Experimento: quita `weights=...` (pesos 1 en todos) y vuelve a ejecutar. Los 4 canales deberían
 terminar casi juntos. Después prueba `weights={1: 15, 2: 1, 3: 1, 4: 1}`.
@@ -473,4 +487,4 @@ suficiente.
 - [x] Etapa 1: `axi_mcdma_0` en `0x43C00000`; tras el reset `Halted`, `CHEN 0x1` (valor de reset), `TX_WRR 0x11111111`.
 - [x] Etapa 2: canal 1, 8 RX con `0x8C000400`, `TID 1 TDEST 0 TUSER 0..7`, PASS.
 - [x] Etapa 3: 4 canales con `TID`/`TDEST` correctos, `CHEN 0xF`, PASS.
-- [ ] Etapa 3, WRR: con peso 4 el canal 1 termina antes; ~300 MB/s.
+- [x] Etapa 3, WRR: con peso 4 el canal 1 termina en 5,3 ms de 15,3; 273 MB/s con el polling.
