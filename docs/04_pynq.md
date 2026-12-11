@@ -173,22 +173,33 @@ reset_mcdma()
 show_regs()
 ```
 
-Qué esperar (predicción):
+Salida obtenida en la PYNQ-Z2:
 
 ```
-MM2S: CCR 0x00000000  CSR 0x00000001 Halted  CHEN 0x00000000  ERR 0x00000000
-S2MM: CCR 0x00000000  CSR 0x00000001 Halted  CHEN 0x00000000  ERR 0x00000000
+MM2S: CCR 0x00010000  CSR 0x00000001 Halted  CHEN 0x00000001  ERR 0x00000000
+S2MM: CCR 0x00010100  CSR 0x00000001 Halted  CHEN 0x00000001  ERR 0x00000000
 TX_WRR 0x11111111
-ch1: MM2S CR 0x00010000 SR 0x0001.... | S2MM CR 0x00010100 SR 0x0001....
-...
+ch1: MM2S CR 0x00010000 SR 0x00010001 | S2MM CR 0x00010100 SR 0x00010101
+ch2: MM2S CR 0x00010000 SR 0x00010001 | S2MM CR 0x00010100 SR 0x00010101
+ch3: MM2S CR 0x00010000 SR 0x00010001 | S2MM CR 0x00010100 SR 0x00010101
+ch4: MM2S CR 0x00010000 SR 0x00010001 | S2MM CR 0x00010100 SR 0x00010101
 ```
 
-- **`Halted`**: tras el reset, `RS = 0` en los dos CCR.
-- **`CHEN` = 0**: ningún canal habilitado.
-- **`TX_WRR` = `0x11111111`**: peso 1 en todos los canales, el valor de reset que vimos en la
-  etapa 4 de Vitis.
-- **CR** con el coalescing en 1 (`[23:16]`) y, en S2MM, el *packet drop* en 1 (`[15:8]`). Es lo
-  que vimos en Vitis, pero sin el bit 0 (`Fetch`), porque aún no arrancamos nada.
+- **`Halted`** en los dos CSR: tras el reset `RS = 0` (bit 0 del CCR).
+- **El CCR no es `0`**: `0x0001_0000` en MM2S y `0x0001_0100` en S2MM son sus valores de reset.
+  Son los mismos que en Vitis (`0x00010001` / `0x00010101`) menos el bit `RS`. Por eso no
+  cambiaron en la etapa 3 de Vitis: nunca fueron una copia del CR.
+- **`CHEN` = `0x1` tras el reset** (yo predije 0): el canal 1 sale habilitado de fábrica. No
+  estorba, porque `start_chan()` solo pone bits a 1 y nunca arranca un canal sin escribir antes
+  su CURDESC y su TAILDESC. Pero es la razón de que la etapa 1 de Vitis mostrara `CHEN 0x1`
+  aunque solo habilitáramos ese canal.
+- **`TX_WRR` = `0x11111111`**: peso 1 en todos, como en la etapa 4 de Vitis.
+- **CR** de cada canal: el coalescing en 1 (`[23:16]`) y, en S2MM, el *packet drop* en 1
+  (`[15:8]`). Son los valores de Vitis sin el bit 0 (`Fetch`), porque aún no arrancamos nada.
+- **SR** = `0x0001_0001` (`0x0001_0101` en S2MM): el contador de coalescing en 1 y el **bit 0
+  a 1**. En Vitis ese bit también estaba a 1 al terminar (`0x00010021`). Lo más probable es que
+  indique que el canal está **ocioso** (sin descriptores pendientes); habrá que confirmarlo con
+  la PG288.
 
 ## 4.2 Etapa 2 — Un canal en loopback
 
@@ -432,8 +443,8 @@ suficiente.
 
 ## Checklist
 
-- [ ] 4.0: `mcdma.bit` y `mcdma.hwh` en la placa; notebook creado.
-- [ ] Etapa 1: `axi_mcdma_0` en `0x43C00000`; tras el reset `Halted`, `CHEN 0`, `TX_WRR 0x11111111`.
+- [x] 4.0: `mcdma.bit` y `mcdma.hwh` en la placa; notebook creado.
+- [x] Etapa 1: `axi_mcdma_0` en `0x43C00000`; tras el reset `Halted`, `CHEN 0x1` (valor de reset), `TX_WRR 0x11111111`.
 - [ ] Etapa 2: canal 1, 8 RX con `0x8C000400`, `TID 1 TDEST 0 TUSER 0..7`, PASS.
 - [ ] Etapa 3: 4 canales con `TID`/`TDEST` correctos, `CHEN 0xF`, PASS.
 - [ ] Etapa 3, WRR: con peso 4 el canal 1 termina antes; ~300 MB/s.
