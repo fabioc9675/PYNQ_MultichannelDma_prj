@@ -139,7 +139,7 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
       - AXI GPIO dual: ch1 salida → `ctrl` de las 4 rampas; ch2 entrada ← Concat de los 4 `overflow`.
       - Etapas Vitis (guía `docs/06_…`, cuando haya bitstream): 1 rampa → 4 rampas → streaming
         continuo con anillo de descriptores, bajando el periodo hasta ver overflow (stream ≤ 400 MB/s).
-  - [ ] HW: VHDL simulado ✅ (por Claude); falta que el usuario cree `src/axis_ramp.vhd`, `CREATE`,
+  - [ ] HW: `src/axis_ramp.vhd` escrito por el usuario y simulado (TEST PASSED); falta `CREATE`,
         BD, listas Hog y bitstream.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):

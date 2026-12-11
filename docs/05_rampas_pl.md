@@ -497,7 +497,7 @@ utilización).
 
 ## Checklist del hardware
 
-- [ ] `./sim/run_tb_axis_ramp.sh` → `TEST PASSED`.
+- [x] `./sim/run_tb_axis_ramp.sh` → `TEST PASSED` (también con el archivo escrito por ti).
 - [ ] `./hog.sh CREATE mcdma_ramp` crea el proyecto con `axis_ramp`.
 - [ ] MCDMA solo S2MM, 4 canales; `s2mm_ch1..4_introut` en `IRQ_F2P[3:0]` (GIC 61..64).
 - [ ] 4 rampas con `CHANNEL` 1..4; su `m_axis` lleva `TID 8`, `TDEST 4`, `TUSER 16`, `TLAST`.
