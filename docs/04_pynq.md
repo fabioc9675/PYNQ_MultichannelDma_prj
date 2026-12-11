@@ -370,18 +370,19 @@ def run_loopback(num_pkts, pkt_bytes, weights=None, verbose=False, timeout=2.0):
 run_loopback({1: 8}, 1024, verbose=True)
 ```
 
-Qué esperar (las direcciones cambian en cada ejecución; el tiempo es una predicción):
+Salida obtenida en la PYNQ-Z2 (las direcciones cambian en cada ejecución):
 
 ```
-ch1: TX 8/8  RX 8/8  finished      ... us  wrong TID/TDEST 0  DMA errors 0  data errors 0
-  RX BD 0 @0x........: STATUS 0x8C000400 SOF=1 EOF=1 1024 bytes | TID 1 TDEST 0 TUSER 0
+ch1: TX 8/8  RX 8/8  finished     2621 us  wrong TID/TDEST 0  DMA errors 0  data errors 0
+  RX BD 0 @0x15850000: STATUS 0x8C000400 SOF=1 EOF=1 1024 bytes | TID 1 TDEST 0 TUSER 0
+  RX BD 1 @0x15850040: STATUS 0x8C000400 SOF=1 EOF=1 1024 bytes | TID 1 TDEST 0 TUSER 1
   ...
-  RX BD 7 @0x........: STATUS 0x8C000400 SOF=1 EOF=1 1024 bytes | TID 1 TDEST 0 TUSER 7
-8192 bytes in ... us -> ... MB/s (includes Python polling)
-MM2S: CCR 0x00000001  CSR 0x00000002 Idle  CHEN 0x00000001  ERR 0x00000000
-S2MM: CCR 0x00000001  CSR 0x00000002 Idle  CHEN 0x00000001  ERR 0x00000000
+  RX BD 7 @0x158501C0: STATUS 0x8C000400 SOF=1 EOF=1 1024 bytes | TID 1 TDEST 0 TUSER 7
+8192 bytes in 2621 us -> 3 MB/s (includes Python polling)
+MM2S: CCR 0x00010001  CSR 0x00000002 Idle  CHEN 0x00000001  ERR 0x00000000
+S2MM: CCR 0x00010101  CSR 0x00000002 Idle  CHEN 0x00000001  ERR 0x00000000
 TX_WRR 0x11111111
-ch1: MM2S CR 0x00010001 SR 0x0001.... | S2MM CR 0x00010101 SR 0x0001....
+ch1: MM2S CR 0x00010001 SR 0x00010021 | S2MM CR 0x00010101 SR 0x00010121
 PASS
 ```
 
@@ -389,8 +390,14 @@ PASS
   bytes. En Vitis veías `0x8C000000` porque el programa enmascaraba los bytes.
 - **`TID 1 TDEST 0 TUSER 0..7`**: lo mismo que en la etapa 1 de Vitis.
 - **CR `0x00010001` / `0x00010101`** y **`CHEN 0x1`**: los mismos valores que imprimía Vitis.
-- **El tiempo no mide el DMA**: 8 KB tardan unos 30 µs en el stream, menos que lo que tarda
-  Python en volver al bucle de polling. Lo que ves es la latencia de Python.
+- **SR `0x0001_0021`**: bit 5 **IOC** a 1 (solo estado: la interrupción no está habilitada en el
+  CR) y bit 0 a 1, **idéntico** a la etapa 1 de Vitis. El hardware hizo lo mismo; solo cambió quién
+  escribió los descriptores.
+- **Los descriptores RX están a `0x40` de distancia** (`0x15850000`, `…040`, `…080`): la
+  alineación que pide el MCDMA.
+- **El tiempo no mide el DMA**: 8 KB tardan unos 30 µs en el stream, y salieron **2,6 ms**. Es
+  la latencia de Python: los `MMIO` del arranque y, sobre todo, el `invalidate()` antes de cada
+  lectura del descriptor. Por eso la etapa 3 usa paquetes de 64 KB para medir algo.
 
 ## 4.3 Etapa 3 — Los 4 canales y el scheduler
 
@@ -445,6 +452,6 @@ suficiente.
 
 - [x] 4.0: `mcdma.bit` y `mcdma.hwh` en la placa; notebook creado.
 - [x] Etapa 1: `axi_mcdma_0` en `0x43C00000`; tras el reset `Halted`, `CHEN 0x1` (valor de reset), `TX_WRR 0x11111111`.
-- [ ] Etapa 2: canal 1, 8 RX con `0x8C000400`, `TID 1 TDEST 0 TUSER 0..7`, PASS.
+- [x] Etapa 2: canal 1, 8 RX con `0x8C000400`, `TID 1 TDEST 0 TUSER 0..7`, PASS.
 - [ ] Etapa 3: 4 canales con `TID`/`TDEST` correctos, `CHEN 0xF`, PASS.
 - [ ] Etapa 3, WRR: con peso 4 el canal 1 termina antes; ~300 MB/s.

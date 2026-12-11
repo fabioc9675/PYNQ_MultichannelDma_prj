@@ -114,6 +114,8 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
       weights)` sirve para todas las etapas y libera la CMA al final.
   - [x] Etapa 1 PYNQ verificada: tras el reset CCR 0x00010000/0x00010100 (valor de reset, no copia del CR),
         **CHEN = 0x1** (canal 1 habilitado de reset), TX_WRR 0x11111111, SR bit 0 = 1 (probablemente Idle).
+  - [x] Etapa 2 PYNQ verificada: canal 1, 8 RX `0x8C000400`, TID 1 TDEST 0 TUSER 0..7, mismos CR/SR que Vitis;
+        2,6 ms de latencia de Python (MMIO + invalidate) para 8 KB.
 - [ ] **Iteración 2 (acordada):** rampas generadas en el PL → S2MM → PS, como el intento previo
       del usuario `C:\GitHub\mcdma_linux_test\BD\mcdma_pynq\pynq_bd\pynq_bd.bd` (8 `axis_ramp` a
       40 MHz → AXIS Interconnect 8:1 arbitrando por TLAST → MCDMA S2MM, canal = `TDEST`).
