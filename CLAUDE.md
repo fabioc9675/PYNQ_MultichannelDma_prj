@@ -109,7 +109,9 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         peso 1..15 en TX_WRR (0x18, 4 bits/canal, reset 0x11111111), cuenta **paquetes** (SOF),
         recarga por ronda; solo entran canales activos al empezar la ronda. Paquetes de 16 KB,
         coalescing 1 y log de llegadas en el handler RX; experimentos A–D con `Weight[]`/`NumPkts[]`.
-- [ ] Guía PYNQ (`docs/04_pynq.md`) y notebook.
+- [ ] Guía PYNQ (`docs/04_pynq.md`) y notebook: guía escrita (3 etapas, 7 celdas; probada contra un
+      modelo simulado del MCDMA en el PC, falta la placa). `run_loopback({canal: paquetes}, bytes,
+      weights)` sirve para todas las etapas y libera la CMA al final.
 - [ ] **Iteración 2 (acordada):** rampas generadas en el PL → S2MM → PS, como el intento previo
       del usuario `C:\GitHub\mcdma_linux_test\BD\mcdma_pynq\pynq_bd\pynq_bd.bd` (8 `axis_ramp` a
       40 MHz → AXIS Interconnect 8:1 arbitrando por TLAST → MCDMA S2MM, canal = `TDEST`).
