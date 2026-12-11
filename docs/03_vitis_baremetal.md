@@ -8,7 +8,7 @@ etapas siguientes son **cambios numerados** sobre ese archivo.
 |---|---|---|
 | 1 | Un canal (TX1 → RX1) en loopback, por polling. API del driver, sideband `TID`/`TUSER`/`TDEST` | ✅ verificada en la placa |
 | 2 | Los 4 canales a la vez, por polling: cada paquete cae en su canal RX | ✅ verificada en la placa |
-| 3 | Interrupciones por canal (GIC 61..68) y coalescing | ✅ verificada en la placa (falta el experimento) |
+| 3 | Interrupciones por canal (GIC 61..68) y coalescing | ✅ verificada en la placa, con el experimento |
 | 4 | Scheduler y carga desigual entre canales | — |
 
 ## 3.0 Preparar el workspace
@@ -2325,6 +2325,19 @@ es mayor que los paquetes que va a terminar el canal, la interrupción **nunca**
    aunque no se haya alcanzado el umbral: esperamos `8 BDs in 1 IRQs` en cada canal.
 3. Vuelve a `COALESCE_COUNT 4` y a la línea original para cerrar la etapa.
 
+Resultado en la PYNQ-Z2:
+
+| Ejecución | Resultado | CR / SR del canal (MM2S) |
+|---|---|---|
+| A: `COALESCE_COUNT 16`, delay apagado | `TIMEOUT`, los 4 canales en `TX 0/8 (0 IRQs), RX 0/8 (0 IRQs)` | — |
+| B: `COALESCE_COUNT 16` + `XMCDMA_IRQ_DELAY_MASK` | `8 BDs in 1 IRQs` en todos los canales y direcciones, `PASS` | CR `0xFF1000E1`, SR `0x00100001` |
+
+- En A los datos se transfirieron, pero ningún canal llegó a 16 paquetes: sin delay, nadie avisa.
+- En B la única interrupción de cada canal la dio el **temporizador**: CR `0xE1` = Err + Delay + IOC
+  + Fetch, y `0x10` = 16 en `[23:16]`. En el SR el bit 6 (Delay) ya está a 0 porque esta vez sí
+  fue la causa de la interrupción y el *handler* lo reconoció (en la etapa 3 normal se quedaba
+  en 1).
+
 Si falla:
 
 | Síntoma | Causa probable |
@@ -2339,7 +2352,7 @@ Si falla:
 - [x] Los 4 canales: TX y RX con 8 BDs, sin `TIMEOUT` ni errores.
 - [x] 2 IRQs por canal y dirección con `COALESCE_COUNT 4` (o 1 en algún canal, ver arriba).
 - [x] CR de los canales con IOC + Err habilitados y el coalescing en `[23:16]`.
-- [ ] Experimento: `COALESCE_COUNT 16` da `TIMEOUT`; con el delay habilitado vuelve a completar.
+- [x] Experimento: `COALESCE_COUNT 16` da `TIMEOUT`; con el delay habilitado vuelve a completar.
 - [x] `check_data` con 0 errores y `PASS`.
 
 <details>
