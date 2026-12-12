@@ -331,7 +331,7 @@ Con `src/axis_ramp.vhd` ya creado (si no existe, `CREATE` falla porque la lista 
 ```
 
 Abre `Projects/mcdma_ramp/mcdma_ramp.xpr` con Vivado 2022.2. En *Sources* debe aparecer
-`axis_ramp` (de momento como top, por ser el único archivo; lo cambiamos en el paso 13).
+`axis_ramp` (de momento como top, por ser el único archivo; lo cambiamos en el paso 14).
 
 ## 5.5 Block design
 
@@ -388,34 +388,18 @@ Conecta `axis_ramp_N.m_axis → axis_data_fifo_N.S_AXIS`. Después vuelve a abri
 comprueba que heredó `TDEST width = 4`, `TID width = 8`, `TUSER width = 16` y TLAST. Como en la
 iteración 1: si `TDEST` aparece en 0, todos los paquetes llegarían al canal 1.
 
-### Paso 9 – AXI4-Stream Switch 4:1
+### Paso 9 – AXI4-Stream Switch 4:1 (solo añadir y conectar)
 
-Añade **AXI4-Stream Switch**:
+Añade **AXI4-Stream Switch** y conecta `axis_data_fifo_N.M_AXIS → axis_switch_0.S0N_AXIS`
+(N = 0..3) y `axis_switch_0.M00_AXIS → axi_mcdma_0.S_AXIS_S2MM`. **No lo configures todavía**: eso es
+el paso 12.
 
-> ⚠️ **Orden.** Los campos del switch (TDATA, TLAST, TID, TDEST, TUSER) están en *AUTO*: los
-> hereda de las FIFO cuando *Validate Design* propaga las propiedades del bus. Y la validación
-> **no propaga si hay errores de reloj**. Hasta entonces el switch muestra TDATA 1 byte, sin TLAST,
-> y *Arbitrate on TLAST* queda en gris: el GUI solo lo habilita con TLAST y más de un esclavo.
-> Por eso: añade el switch y conéctalo a las FIFO y al MCDMA, haz primero el **paso 11** (relojes y
-> resets), valida sin errores y **después** configura las opciones de esta tabla.
-
-Pestaña *Switch Properties*:
-
-| Opción | Valor |
-|---|---|
-| Number of slave interfaces | **4** |
-| Number of master interfaces | **1** |
-| Use control register routing | **No** (enruta por `TDEST`) |
-| TDATA 4 bytes, TLAST, TID 8, TDEST 4, TUSER 16 | heredados; compruébalos |
-| **Arbitrate on TLAST** | **Yes** ⚠️ |
-| **Arbitrate on maximum number of transfers** | **0** (desactivado) ⚠️ |
-| Arbitrate on low TVALID cycles | 0 |
-| Arbitration algorithm | Round-Robin |
-
-Pestaña *Routing*: **M00 Base TDEST = `0x0`, High TDEST = `0x3`** ⚠️.
-
-Conecta `axis_data_fifo_N.M_AXIS → axis_switch_0.S0N_AXIS` y `axis_switch_0.M00_AXIS →
-axi_mcdma_0.S_AXIS_S2MM`. Las razones de las tres ⚠️ están en la sección 5.1.
+> ⚠️ **Por qué esperar (lo que pasó al armarlo).** Los campos de señal del switch (TDATA, TLAST,
+> TID, TDEST, TUSER) están en *AUTO*: los hereda de las FIFO cuando *Validate Design* propaga las
+> propiedades del bus, y **la validación no propaga si hay errores de reloj**. Antes de eso el
+> switch muestra TDATA 1 byte, TLAST No y TID/TDEST/TUSER 0, y *Arbitrate on TLAST transfer*
+> aparece **en gris**: el GUI solo lo habilita con TLAST y más de un esclavo
+> (`update_PARAM_VALUE.ARB_ON_TLAST` en `axis_switch_v1_1.tcl`).
 
 ### Paso 10 – AXI GPIO
 
@@ -440,21 +424,58 @@ Añade un **Concat** de 4 entradas para el estado:
 | In2 | `axis_ramp_2.overflow` | `[23:16]` |
 | In3 | `axis_ramp_3.overflow` | `[31:24]` |
 
-`dout[31:0] → axi_gpio_0.gpio2_io_i`. Comprueba que `dout` es de 32 bits; si no, pon `In0..In3
-width = 8` a mano.
+`dout[31:0] → axi_gpio_0.gpio2_io_i`. El Concat toma solo los anchos de 8 bits al conectar
+(en nuestro BD quedó `IN0..3_WIDTH = 8`, `dout` 32); si no, ponlos a mano.
 
-### Paso 11 – Conexiones AXI, relojes y resets
+### Paso 11 – Conexiones AXI, relojes, resets y primera validación
 
-- `axi_mcdma_0.S_AXI_LITE` y `axi_gpio_0.S_AXI` → `PS.M_AXI_GP0` (un AXI Interconnect con 2
-  maestros).
+- `axi_mcdma_0.S_AXI_LITE` y `axi_gpio_0.S_AXI` → `PS.M_AXI_GP0`.
 - `axi_mcdma_0.M_AXI_SG` y `axi_mcdma_0.M_AXI_S2MM` → `PS.S_AXI_HP0`.
-- **Todo** a `FCLK_CLK0`: MCDMA, GPIO, interconnects, las 4 rampas (`aclk`), las 4 FIFO
+- **Todo** a `FCLK_CLK0`: MCDMA, GPIO, interconnect, las 4 rampas (`aclk`), las 4 FIFO
   (`s_axis_aclk`), el switch (`aclk`), `S_AXI_HP0_ACLK` y `M_AXI_GP0_ACLK`.
-- Resets: rampas (`aresetn`), FIFO (`s_axis_aresetn`), switch (`aresetn`), MCDMA (`axi_resetn`)
-  y GPIO desde `peripheral_aresetn` del *Processor System Reset*; los interconnects desde
-  `interconnect_aresetn`.
+- Resets desde `peripheral_aresetn` del *Processor System Reset*: rampas (`aresetn`), FIFO
+  (`s_axis_aresetn`), switch (`aresetn`), MCDMA (`axi_resetn`) y GPIO.
 
-### Paso 12 – Interrupciones y Address Editor
+*Run Connection Automation* conecta los buses AXI y los relojes/resets de los bloques AXI, pero
+**no** los de los bloques AXI4-Stream (rampas, FIFO, switch): esos se conectan a mano.
+
+Lo que hizo la automatización en nuestro BD, distinto de la iteración 1: metió todo en **un solo
+AXI Interconnect** `ps7_0_axi_periph` de 3×3 (GP0, SG y S2MM como esclavos; GPIO, MCDMA y HP0
+como maestros), con el crossbar a 64 bits y todos sus resets en `peripheral_aresetn`. Funciona
+(64 bits a 100 MHz = 800 MB/s, por encima de los 400 MB/s del stream) y lo dejamos así. Si en la
+etapa 3 el caudal sale bajo, lo primero será separar la ruta a HP0 en su propio interconnect.
+
+**Valida (F6) hasta que no quede ningún error.** Las advertencias pueden quedar.
+
+### Paso 12 – Configurar el switch
+
+Ahora sí, doble clic en `axis_switch_0`. Pestaña *Switch Properties*:
+
+| Opción | Valor |
+|---|---|
+| Number of slave interfaces | **4** |
+| Number of master interfaces | **1** |
+| Use control register routing | **No** (enruta por `TDEST`) |
+| TDATA 4 bytes, TLAST Yes, TID 8, TDEST 4, TUSER 16 | heredados (*AUTO*); compruébalos |
+| **Arbitrate on TLAST transfer** | **Yes** ⚠️ (primero) |
+| **Arbitrate on maximum number of transfers** | **0** ⚠️ (después: mientras TLAST esté en No el GUI no admite 0) |
+| Arbitrate on number of LOW TVALID cycles | 0 |
+| Arbiter Algorithm | Round-Robin |
+
+Pestaña *Routing*: **M00 Base TDEST = `0x0`, High TDEST = `0x3`** ⚠️. Las razones de las tres ⚠️
+están en la sección 5.1.
+
+> ⚠️ **Comprueba que el *High TDEST* se guardó.** En nuestro BD la primera vez quedó en `0x0`
+> (se veía todo bien salvo eso): con ese valor solo pasaría la rampa 1. Tras OK y guardar, en
+> **Git Bash**:
+>
+> ```bash
+> grep -A1 '"M00_AXIS_HIGHTDEST"' BD/mcdma_ramp_bd/mcdma_ramp_bd.bd
+> ```
+>
+> Debe aparecer `"value": "0x00000003"`. Si no sale nada, el valor sigue en el de defecto (0).
+
+### Paso 13 – Interrupciones y Address Editor
 
 **Concat de 4 entradas** → `PS.IRQ_F2P`:
 
@@ -468,30 +489,44 @@ width = 8` a mano.
 Ojo: en la iteración 1 los canales S2MM eran 65..68 (antes iban los 4 MM2S). Aquí, sin MM2S,
 quedan en 61..64.
 
-*Address Editor*:
+*Address Editor* (lo que quedó en nuestro BD):
 
-- `axi_mcdma_0/S_AXI_LITE` → anota la dirección (en la iteración 1 quedó en `0x43C0_0000`).
-- `axi_gpio_0/S_AXI` → anota la dirección (lo normal es `0x4120_0000`).
-- `Data_SG` y `Data_S2MM` del MCDMA → `HP0_DDR_LOWOCM` en `0x0000_0000`, 512M.
+- `axi_mcdma_0/S_AXI_LITE` → `0x43C0_0000`, 64K.
+- `axi_gpio_0/S_AXI` → `0x4120_0000`, 64K.
+- `Data_SG` y `Data_S2MM` del MCDMA → `HP0_DDR_LOWOCM` en `0x0000_0000`, 512M; el GPIO y el
+  propio MCDMA aparecen *Excluded* para el MCDMA (correcto).
+- Desde el PS, `HP0_DDR_LOWOCM` aparece *Excluded* (correcto: con el interconnect compartido el
+  PS "vería" HP0 a través del PL, y no hace falta).
 
-### Paso 13 – Validar, wrapper y Hog
+### Paso 14 – Validar, wrapper y Hog
 
-1. *Validate Design* (F6) → sin errores críticos. Guarda.
+1. *Validate Design* (F6) → sin errores. Guarda.
 2. *Create HDL Wrapper → Let Vivado manage* → queda en
    `BD/mcdma_ramp_bd/hdl/mcdma_ramp_bd_wrapper.vhd`.
-3. Marca el wrapper como top y regenera las listas y el `hog.conf` con los **botones de Hog**.
-   Debería quedar algo así:
+3. Marca el wrapper como top y regenera las listas con los **botones de Hog**. Quedó así (el
+   `hog.conf` no cambia):
 
    ```
    Top/mcdma_ramp/list/ips.src             BD/mcdma_ramp_bd/mcdma_ramp_bd.bd
-   Top/mcdma_ramp/list/xil_defaultlib.src  src/axis_ramp.vhd
-                                           BD/mcdma_ramp_bd/hdl/mcdma_ramp_bd_wrapper.vhd top=mcdma_ramp_bd_wrapper
+   Top/mcdma_ramp/list/xil_defaultlib.src  src/axis_ramp.vhd 93
+                                           BD/mcdma_ramp_bd/hdl/mcdma_ramp_bd_wrapper.vhd top=mcdma_ramp_bd_wrapper 93
    ```
 
-4. Pégame el resultado de `git status` y `git diff Top` antes del commit, y si puedes una captura
-   del BD y del Address Editor.
+4. La GUI del PS puede dejar una carpeta **`NA/`** con `ps7_summary.html` en la raíz del repo:
+   bórrala, no se versiona.
+5. **Cierra la GUI de Vivado antes del commit.** Al cerrar (o al guardar después de tocar el BD)
+   Vivado vuelve a generar el wrapper, y solo cambia la línea `--Date`. Si eso pasa después del
+   commit, el wrapper queda modificado y el build sale **`-dirty`**: nos pasó en el primer build
+   (`mcdma_ramp-v0.0.0-23357BA-dirty`, con `diff_presynthesis.txt` mostrando solo esa fecha).
+6. Commit del `.bd`, el wrapper y `Top/mcdma_ramp` (en **Git Bash**), y revisa que
+   `git status --short` quede vacío:
 
-## 5.6 Paso 14 – Bitstream y XSA
+   ```bash
+   git add BD/mcdma_ramp_bd/mcdma_ramp_bd.bd BD/mcdma_ramp_bd/hdl/mcdma_ramp_bd_wrapper.vhd Top/mcdma_ramp
+   git commit -m "Add mcdma_ramp block design: 4 PL ramps, packet FIFOs and AXIS switch into MCDMA S2MM"
+   ```
+
+## 5.6 Paso 15 – Bitstream y XSA
 
 Cierra la GUI y, con todo en commit (en **Git Bash**):
 
@@ -505,13 +540,13 @@ utilización).
 ## Checklist del hardware
 
 - [x] `./sim/run_tb_axis_ramp.sh` → `TEST PASSED` (también con el archivo escrito por ti).
-- [ ] `./hog.sh CREATE mcdma_ramp` crea el proyecto con `axis_ramp`.
-- [ ] MCDMA solo S2MM, 4 canales; `s2mm_ch1..4_introut` en `IRQ_F2P[3:0]` (GIC 61..64).
-- [ ] 4 rampas con `CHANNEL` 1..4; su `m_axis` lleva `TID 8`, `TDEST 4`, `TUSER 16`, `TLAST`.
-- [ ] 4 FIFO de 2048 en modo paquete que propagan `TDEST`.
-- [ ] Switch: arbitra en `TLAST`, *max transfers* 0, `M00` con `TDEST` 0..3.
-- [ ] AXI GPIO: canal 1 salida → `ctrl` de las rampas; canal 2 entrada ← overflow.
-- [ ] Listas y `hog.conf` regenerados con los botones de Hog, en un commit.
+- [x] `./hog.sh CREATE mcdma_ramp` crea el proyecto con `axis_ramp`.
+- [x] MCDMA solo S2MM, 4 canales; `s2mm_ch1..4_introut` en `IRQ_F2P[3:0]` (GIC 61..64).
+- [x] 4 rampas con `CHANNEL` 1..4; su `m_axis` lleva `TID 8`, `TDEST 4`, `TUSER 16`, `TLAST`.
+- [x] 4 FIFO de 2048 en modo paquete que propagan `TDEST`.
+- [x] Switch: arbitra en `TLAST`, *max transfers* 0, `M00` con `TDEST` 0..3 (comprobado en el `.bd`).
+- [x] AXI GPIO: canal 1 salida → `ctrl` de las rampas; canal 2 entrada ← overflow.
+- [x] Listas y `hog.conf` regenerados con los botones de Hog, en un commit.
 - [ ] `Products/mcdma_ramp_bd_wrapper.xsa` de un build limpio, sin violaciones de timing.
 
 ## Lo que viene en Vitis
