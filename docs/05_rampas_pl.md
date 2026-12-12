@@ -392,6 +392,13 @@ iteración 1: si `TDEST` aparece en 0, todos los paquetes llegarían al canal 1.
 
 Añade **AXI4-Stream Switch**:
 
+> ⚠️ **Orden.** Los campos del switch (TDATA, TLAST, TID, TDEST, TUSER) están en *AUTO*: los
+> hereda de las FIFO cuando *Validate Design* propaga las propiedades del bus. Y la validación
+> **no propaga si hay errores de reloj**. Hasta entonces el switch muestra TDATA 1 byte, sin TLAST,
+> y *Arbitrate on TLAST* queda en gris: el GUI solo lo habilita con TLAST y más de un esclavo.
+> Por eso: añade el switch y conéctalo a las FIFO y al MCDMA, haz primero el **paso 11** (relojes y
+> resets), valida sin errores y **después** configura las opciones de esta tabla.
+
 Pestaña *Switch Properties*:
 
 | Opción | Valor |
