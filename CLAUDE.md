@@ -152,8 +152,11 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           4107 µs (rampa sola 4096). **SR ch1 0x00010131: bit 4 = PKTDROP**: un paquete para un
           canal sin descriptores (idle), deshabilitado o con RS=0 **se descarta y se cuenta**
           (HDL `axi_mcdma_s2mm_tdest`; contadores S2MM 0x14 total y 0x58+(n−1)·0x40 por canal);
-          no frena el stream, así que la rampa no ve overflow. Exp. B (contar drops) y A
-          (periodo 1) pendientes.
+          no frena el stream, así que la rampa no ve overflow. Exp. B (contar drops) pendiente.
+    - [x] Exp. A (periodo 1, 400 MB/s): 98 µs para 16 KB, pierde 188 muestras desde la palabra
+          3953, patrón 16 pasan / ~19 se pierden → S2MM a ~180 MB/s (una ráfaga de 64 B cada
+          ~350 ns). En la iteración 1 el S2MM hacía ~306 MB/s con HP0 por `axi_mem_intercon`
+          propio; aquí va por el crossbar 3×3 compartido: sospecha principal, sin demostrar.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de

@@ -487,6 +487,45 @@ escribiendo (S2MM) a la vez; ahora solo escribe. Mira tres cosas:
 - si hay gaps, en qué palabras aparecen: al principio el DMA tiene los descriptores ya leídos, y
   la FIFO aguanta 4 paquetes.
 
+**Resultado en la placa (periodo 1):**
+
+```
+ramp 1 overflow counter: 255
+8 packets in 98 us (ramp alone: 40 us at 10 ns per sample)
+first words: 0x10000000 0x10000001 0x10000002 ... last 0x100010BB
+  word 3953: sample 3970, expected 3953 (17 lost)
+  word 3969: sample 4005, expected 3986 (19 lost)
+  word 3981: sample 4018, expected 4017 (1 lost)
+  word 3985: sample 4040, expected 4022 (18 lost)
+  word 4001: sample 4094, expected 4056 (38 lost)
+  word 4017: sample 4129, expected 4110 (19 lost)
+  ...
+check_data ch1: 4096 words, 0 foreign, 10 gaps, 188 samples lost
+```
+
+Los descriptores siguen perfectos (8 × 2048 bytes, `TUSER` 0..7): la rampa nunca rompe un
+paquete, solo salta muestras dentro de él, igual que un ADC. Las cuentas cuadran:
+`0x10BB` = 4283 = 4095 + 188, y `overflow` saturó en 255 (≥ 188; siguió contando después).
+
+Lo que dicen los números:
+
+- **El S2MM escribió a ~170–190 MB/s**, no a 400. Tres medidas independientes coinciden:
+  - tiempo: 16 KB en 98 µs ≈ **167 MB/s**;
+  - primera pérdida en la palabra 3953: la FIFO (2048) se llena cuando la rampa le saca
+    2048 palabras de ventaja; 2048 / (1 − r) = 3953 → el DMA drena r ≈ 0,48 palabras por ciclo
+    ≈ **193 MB/s**;
+  - el patrón: **16 palabras pasan, ~19 se pierden**, una y otra vez → 16 / 35 ≈ 0,46 ≈
+    **183 MB/s**.
+- **16 palabras = una ráfaga AXI** (*Max Burst Size* 16 × 4 bytes = 64 B). El S2MM acepta una
+  ráfaga y tarda ~35 ciclos (350 ns) en poder aceptar la siguiente: escribe en la DDR de a una
+  ráfaga por vez.
+- **En la iteración 1 el S2MM escribía a ~306 MB/s**, y eso con el MM2S leyendo a la vez por el
+  mismo HP0. La diferencia de hardware está en el camino a HP0: allí iba por un interconnect
+  propio (`axi_mem_intercon`, 3 esclavos → 1 maestro); aquí, la automatización lo metió en el
+  mismo crossbar 3×3 que los registros (`ps7_0_axi_periph`, paso 11 de la guía 5). Es la
+  sospecha principal, pero **no está demostrada**: para saberlo hay que separar el camino y
+  repetir este experimento.
+
 ### Experimento B: ¿dónde fueron los paquetes 9, 10, 11…?
 
 El S2MM tiene dos contadores de paquetes descartados (`xmcdma_hw.h`):
@@ -534,4 +573,4 @@ solo mide si el ancho de banda hacia la DDR alcanza.
 - [x] Etapa 1: 8/8 descriptores, `status 0x8C000000`, `TID 1 TDEST 0`, `TUSER 0..7`.
 - [x] Etapa 1: 4096 palabras continuas, 0 gaps, overflow 0, 4107 µs (rampa sola 4096 µs).
 - [ ] Experimento B: paquetes descartados por el S2MM contados.
-- [ ] Experimento A (periodo 1): tiempo, overflow y gaps anotados.
+- [x] Experimento A (periodo 1): 98 µs, 188 muestras perdidas desde la palabra 3953, S2MM a ~180 MB/s.
