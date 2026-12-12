@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="ASCII"?>
+<systemproject:SystemProject xmi:version="2.0" xmlns:xmi="http://www.omg.org/XMI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:sdsproject="http://www.xilinx.com/sdsproject" xmlns:systemproject="http://www.xilinx.com/systemproject" name="ramp_app_system" platform="C:/GitHub/PYNQ_MultichannelDma_prj/Vitis/mcdma_ramp_platform/export/mcdma_ramp_platform/mcdma_ramp_platform.xpfm" platformUID="vendor:lib:mcdma_ramp_bd:1.0(custom)" sysConfig="mcdma_ramp_platform" runtime="C/C++">
+  <configuration name="Debug" id="com.xilinx.sdx.system.managedbuilder.debugConfiguration.1193682886">
+    <configBuildOptions xsi:type="systemproject:SystemOptions">
+      <applications name="ramp_app" domainName="standalone_domain" domainPrettyName="standalone on ps7_cortexa9_0" appBuildConfig="Debug"/>
+      <options xsi:type="sdsproject:Option" gensdcard="true" dmclkid="0"/>
+    </configBuildOptions>
+  </configuration>
+  <configuration name="Release" id="com.xilinx.sdx.system.managedbuilder.releaseConfiguration.1137534340">
+    <configBuildOptions xsi:type="systemproject:SystemOptions">
+      <applications name="ramp_app" domainName="standalone_domain" domainPrettyName="standalone on ps7_cortexa9_0" appBuildConfig="Release"/>
+      <options xsi:type="sdsproject:Option" gensdcard="true" dmclkid="0"/>
+    </configBuildOptions>
+  </configuration>
+</systemproject:SystemProject>
