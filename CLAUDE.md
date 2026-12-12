@@ -139,8 +139,14 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
       - AXI GPIO dual: ch1 salida → `ctrl` de las 4 rampas; ch2 entrada ← Concat de los 4 `overflow`.
       - Etapas Vitis (guía `docs/06_…`, cuando haya bitstream): 1 rampa → 4 rampas → streaming
         continuo con anillo de descriptores, bajando el periodo hasta ver overflow (stream ≤ 400 MB/s).
-  - [ ] HW: `src/axis_ramp.vhd` escrito por el usuario y simulado (TEST PASSED); falta `CREATE`,
-        BD, listas Hog y bitstream.
+  - [x] HW: `axis_ramp.vhd` del usuario simulado (TEST PASSED); BD revisado en el `.bd`/`.xci`
+        (la automatización dejó un solo AXI Interconnect 3×3 a 64 bits también para SG/S2MM → HP0:
+        aceptado; el High TDEST quedó en 0 la primera vez, corregido). Build
+        `mcdma_ramp-v0.0.0-23357BA-dirty` (dirty solo por la fecha del wrapper que la GUI regeneró
+        tras el commit; el usuario decidió usarlo): WNS +0.268 ns, 12.4 % LUT, 18.5 BRAM.
+  - [ ] Vitis (`docs/06_vitis_rampas.md`, app `ramp_app`; `platform.tcl`/`app.tcl`/`run.tcl`
+        con argumento `ramp`): etapa 1 escrita (1 rampa, polling, periodo 100, 8×2 KB), compilada
+        con el BSP del XSA nuevo y el flujo de scripts probado en copia aislada; falta la placa.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de

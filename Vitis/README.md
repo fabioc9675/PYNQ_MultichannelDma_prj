@@ -3,6 +3,19 @@
 Workspace de Vitis 2022.2. La **plataforma no se versiona**: se regenera desde el XSA con
 `platform.tcl`. La aplicación (`mcdma_app/`) y su *system project* sí se versionan.
 
+Hay dos aplicaciones, una por iteración. Los tres scripts aceptan un argumento:
+
+| | Iteración 1 (loopback) | Iteración 2 (rampas en el PL) |
+|---|---|---|
+| XSA | `Products/mcdma_bd_wrapper.xsa` | `Products/mcdma_ramp_bd_wrapper.xsa` |
+| Plataforma | `xsct.bat platform.tcl` → `mcdma_platform/` | `xsct.bat platform.tcl ramp` → `mcdma_ramp_platform/` |
+| Aplicación | `xsct.bat app.tcl` → `mcdma_app/` | `xsct.bat app.tcl ramp` → `ramp_app/` |
+| Compilar | `app build -name mcdma_app` | `app build -name ramp_app` |
+| Ejecutar | `xsct.bat run.tcl` | `xsct.bat run.tcl ramp` |
+| Guía | [docs/03](../docs/03_vitis_baremetal.md) | [docs/06](../docs/06_vitis_rampas.md) |
+
+Lo que sigue explica la iteración 1; para la 2 cambia los nombres según la tabla.
+
 ## Requisito
 
 `../Products/mcdma_bd_wrapper.xsa`, generado desde la raíz del repo con:

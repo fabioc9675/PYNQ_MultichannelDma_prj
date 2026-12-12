@@ -537,6 +537,10 @@ Cierra la GUI y, con todo en commit (en **Git Bash**):
 El XSA queda en **`Products/mcdma_ramp_bd_wrapper.xsa`**. Pégame el final del log (versión, WNS y
 utilización).
 
+Resultado del primer build: `mcdma_ramp-v0.0.0-23357BA-dirty`, **WNS +0.268 ns** (más justo que
+el +1.01 ns del loopback, pero cumple), 6612 LUT (12.4 %), 8773 FF (8.3 %), 18.5 BRAM (13 %: las
+4 FIFO de 2048 más las del MCDMA). Siguiente: [guía 6, Vitis](06_vitis_rampas.md).
+
 ## Checklist del hardware
 
 - [x] `./sim/run_tb_axis_ramp.sh` → `TEST PASSED` (también con el archivo escrito por ti).
@@ -547,7 +551,9 @@ utilización).
 - [x] Switch: arbitra en `TLAST`, *max transfers* 0, `M00` con `TDEST` 0..3 (comprobado en el `.bd`).
 - [x] AXI GPIO: canal 1 salida → `ctrl` de las rampas; canal 2 entrada ← overflow.
 - [x] Listas y `hog.conf` regenerados con los botones de Hog, en un commit.
-- [ ] `Products/mcdma_ramp_bd_wrapper.xsa` de un build limpio, sin violaciones de timing.
+- [x] `Products/mcdma_ramp_bd_wrapper.xsa` sin violaciones de timing. Build
+      `mcdma_ramp-v0.0.0-23357BA-dirty` (dirty solo por la fecha del wrapper, ver paso 14; decidimos
+      usarlo): WNS +0.268 ns, WHS +0.034 ns, 6612 LUT (12.4 %), 8773 FF (8.3 %), 18.5 BRAM (13 %).
 
 ## Lo que viene en Vitis
 

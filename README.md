@@ -77,3 +77,4 @@ Carpetas generadas (ignoradas): `Projects/`, `bin/`, `Products/`, `Vitis/mcdma_p
 4. [Aplicación Vitis bare-metal por etapas](docs/03_vitis_baremetal.md) ([Vitis/README.md](Vitis/README.md))
 5. [PYNQ: el mismo MCDMA desde Python](docs/04_pynq.md)
 6. [Iteración 2: rampas en el PL → S2MM (hardware)](docs/05_rampas_pl.md)
+7. [Iteración 2 en Vitis: las rampas llegan a la DDR](docs/06_vitis_rampas.md)

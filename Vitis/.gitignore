@@ -4,6 +4,7 @@ IDE.log
 /RemoteSystemsTempFiles
 .metadata
 /mcdma_platform
+/mcdma_ramp_platform
 # Application build outputs
 */Debug/
 */Release/
