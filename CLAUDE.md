@@ -146,7 +146,14 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         tras el commit; el usuario decidió usarlo): WNS +0.268 ns, 12.4 % LUT, 18.5 BRAM.
   - [ ] Vitis (`docs/06_vitis_rampas.md`, app `ramp_app`; `platform.tcl`/`app.tcl`/`run.tcl`
         con argumento `ramp`): etapa 1 escrita (1 rampa, polling, periodo 100, 8×2 KB), compilada
-        con el BSP del XSA nuevo y el flujo de scripts probado en copia aislada; falta la placa.
+        con el BSP del XSA nuevo y el flujo de scripts probado en copia aislada.
+    - [x] Etapa 1 verificada en la placa: 8/8, status impreso `0x8C000000` (`STS_ALL_MASK` =
+          0xFC000000 quita los bytes), TID 1 TDEST 0 TUSER 0..7, 4096 palabras continuas,
+          4107 µs (rampa sola 4096). **SR ch1 0x00010131: bit 4 = PKTDROP**: un paquete para un
+          canal sin descriptores (idle), deshabilitado o con RS=0 **se descarta y se cuenta**
+          (HDL `axi_mcdma_s2mm_tdest`; contadores S2MM 0x14 total y 0x58+(n−1)·0x40 por canal);
+          no frena el stream, así que la rampa no ve overflow. Exp. B (contar drops) y A
+          (periodo 1) pendientes.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de

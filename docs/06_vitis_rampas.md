@@ -7,14 +7,16 @@ programa completo que creas en `Vitis/ramp_app/src/main.c`; las siguientes son c
 
 | Etapa | Qué aprende | Estado |
 |---|---|---|
-| 1 | Una rampa (canal 1) por polling: control por GPIO, continuidad de la rampa, sideband, tiempo | ⏳ |
+| 1 | Una rampa (canal 1) por polling: control por GPIO, continuidad de la rampa, sideband, tiempo | ✅ verificada en la placa |
 | 2 | Las 4 rampas a la vez: el switch reparte por `TDEST`, cada una en su canal | — |
 | 3 | Streaming continuo: anillo de descriptores re-armado en la interrupción; caudal máximo sin overflow | — |
 
 Diferencia de fondo con la iteración 1: allí el PS decidía **cuándo** salían los datos (al
 arrancar el MM2S). Aquí los datos nacen solos en el PL a su ritmo, y el PS solo puede tener
-**descriptores listos a tiempo**. Si no los tiene, el S2MM deja de aceptar el stream, las FIFO
-se llenan y la rampa pierde muestras. Eso es lo que mide `overflow`.
+**descriptores listos a tiempo**. Si un paquete llega a un canal **sin descriptores**, el S2MM
+**lo descarta entero y lo cuenta** (*packet drop*, visto en la etapa 1): no frena el stream, para
+no bloquear a los demás canales. La rampa solo pierde muestras (`overflow`) si el DMA en conjunto
+no da abasto, es decir, si el stream se frena por falta de ancho de banda hacia la DDR.
 
 ## 6.0 Plataforma y aplicación
 
@@ -417,24 +419,28 @@ Lo nuevo respecto a la iteración 1, en pocas palabras:
   escribió.
 - **`TUSER` = número de paquete** de la rampa: el descriptor *i* debe traer el paquete *i*.
 
-### Salida esperada
+### Salida en la placa
+
+Esta es la salida real (mi primera versión de la salida esperada tenía dos errores, corregidos
+abajo: el `status` impreso y el orden de la línea del `overflow`).
 
 ```
 === Iteration 2, stage 1: PL ramp -> S2MM ch1 (polling) ===
 MCDMA at 0x43C00000: MM2S no, S2MM yes with 4 channels
 GPIO at 0x41200000: ctrl 0x00640000, overflow counters 0x00000000
 RX ch1: BDs at 0x10010000, buffers at 0x12000000, 8 armed
-ramp 1 overflow counter: 0
-RX ch1 BD 0: 2048 bytes, status 0x8C000800, TID 1 TDEST 0 TUSER 0
-RX ch1 BD 1: 2048 bytes, status 0x8C000800, TID 1 TDEST 0 TUSER 1
+RX ch1 BD 0: 2048 bytes, status 0x8C000000, TID 1 TDEST 0 TUSER 0
+RX ch1 BD 1: 2048 bytes, status 0x8C000000, TID 1 TDEST 0 TUSER 1
 ...
-RX ch1 BD 7: 2048 bytes, status 0x8C000800, TID 1 TDEST 0 TUSER 7
+RX ch1 BD 7: 2048 bytes, status 0x8C000000, TID 1 TDEST 0 TUSER 7
 RX ch1: 8/8 descriptors completed, 0 wrong
-8 packets in ~4100 us (ramp alone: 4096 us at 1000 ns per sample)
-S2MM: CCR 0x00010101 CSR 0x0000000? CHEN 0x00000001 ERR 0x00000000
-ch1: S2MM CR 0x00010101 SR 0x000101??
+ramp 1 overflow counter: 0
+8 packets in 4107 us (ramp alone: 4096 us at 1000 ns per sample)
+S2MM: CCR 0x00010101 CSR 0x00000002 CHEN 0x00000001 ERR 0x00000000
+ch1: S2MM CR 0x00010101 SR 0x00010131
 ch2: S2MM CR 0x00010100 SR 0x00010101
-ch3: ...
+ch3: S2MM CR 0x00010100 SR 0x00010101
+ch4: S2MM CR 0x00010100 SR 0x00010101
 first words: 0x10000000 0x10000001 0x10000002 ... last 0x10000FFF
 check_data ch1: 4096 words, 0 foreign, 0 gaps, 0 samples lost
 PASS: 8 packets of 2048 bytes from ramp 1, no sample lost
@@ -442,17 +448,26 @@ PASS: 8 packets of 2048 bytes from ramp 1, no sample lost
 
 Cómo leerla:
 
-- **`status 0x8C000800`**: Cmplt (bit 31) + RXSOF (27) + RXEOF (26) + 0x800 = 2048 bytes. Igual que
-  en la iteración 1 (`0x8C000400` con paquetes de 1 KB): cada paquete de la rampa cayó entero en
-  un descriptor.
-- **El tiempo lo pone la rampa, no el DMA**: 8 × 512 muestras × 1 µs = 4096 µs. Lo que sobre es la
-  latencia del último paquete: la FIFO en modo paquete lo suelta al ver su `TLAST` y el DMA tarda
-  unos µs en escribir 2 KB.
-- **`ramp 1 overflow counter: 0`** y **0 gaps**: a 4 MB/s sobra todo.
-- Los valores marcados con `?` de los registros no los puedo predecir con seguridad: al terminar
-  los 8 descriptores la rampa sigue mandando, y el canal 1 queda sin descriptores con un paquete
-  esperando. Los miramos juntos. Los canales 2..4 deben seguir en sus valores de reset
-  (`CR 0x00010100`, `SR 0x00010101`, los mismos que vimos desde PYNQ).
+- **`status 0x8C000000`**: Cmplt (bit 31) + RXSOF (27) + RXEOF (26). El código imprime
+  `sts & XMCDMA_BD_STS_ALL_MASK`, y esa máscara es `0xFC000000`: deja fuera los bytes (por eso
+  los bytes van aparte, con `GetActualLength`). Es lo mismo que salía en la iteración 1. Cada
+  paquete de la rampa cayó entero en un descriptor (SOF y EOF en el mismo).
+- **El orden de las líneas**: `wait_rx` imprime los descriptores antes de volver, y el `overflow`
+  se lee después.
+- **4107 µs, y la rampa sola son 4096 µs**: el tiempo lo pone la rampa, no el DMA. Los 11 µs
+  de más son la latencia del último paquete: la FIFO en modo paquete lo retiene hasta ver su
+  `TLAST` (512 ciclos = 5 µs para reenviarlo) y el S2MM lo escribe en la DDR.
+- **`overflow 0`** y **0 gaps**: a 4 MB/s sobra todo.
+- **`CSR 0x00000002`**: Idle (bit 1). **`CHEN 0x1`**: solo el canal 1, como tras el reset.
+- **`ch1 SR 0x00010131`**: frente al `0x00010121` de la iteración 1 aparece el bit 4 (`0x10`),
+  que es **`XMCDMA_IRQ_PKTDROP_MASK`**: el S2MM **descartó paquetes**. Cuando se acabaron los 8
+  descriptores la rampa siguió mandando paquetes (la paramos ~60 ms después, tras imprimir), y
+  el canal 1 ya no tenía dónde ponerlos. En el HDL del IP (`axi_mcdma_s2mm_tdest`), al empezar
+  cada paquete el S2MM mira su canal (por `TDEST`): si no está habilitado, está sin descriptores
+  (*idle*) o el DMA está parado, el paquete **se descarta** y suma 1 a un contador. Así un canal
+  sin descriptores no bloquea a los demás. El experimento B lo cuenta.
+- Los canales 2..4 siguen en sus valores de reset (`CR 0x00010100`, `SR 0x00010101`, los mismos
+  que vimos desde PYNQ).
 
 ### Experimento A: la rampa a toda velocidad
 
@@ -472,24 +487,51 @@ escribiendo (S2MM) a la vez; ahora solo escribe. Mira tres cosas:
 - si hay gaps, en qué palabras aparecen: al principio el DMA tiene los descriptores ya leídos, y
   la FIFO aguanta 4 paquetes.
 
-### Experimento B (opcional): qué pasa cuando se acaban los descriptores
+### Experimento B: ¿dónde fueron los paquetes 9, 10, 11…?
 
-Con `RAMP_PERIOD` 100 otra vez, cambia en `main` la línea del paso 6 para esperar 10 ms antes de
-leer el contador:
+El S2MM tiene dos contadores de paquetes descartados (`xmcdma_hw.h`):
+
+| Registro | Offset (desde la base S2MM, `+0x500`) | Qué cuenta |
+|---|---|---|
+| `XMCDMA_CPKTDROP_OFFSET` | `0x14` | todos los canales |
+| `XMCDMA_PKTDROP_OFFSET` | `0x58 + (n − 1) · 0x40` | el canal *n* (junto a su CR `0x40` y SR `0x44`) |
+
+Con `RAMP_PERIOD` 100, en `main`, paso 6, **reemplaza** la línea
 
 ```c
-    usleep(10000);   /* añade #include "sleep.h" arriba */
     xil_printf("ramp %d overflow counter: %d\r\n", RAMP_CH, (int)ramp_overflow(RAMP_CH));
 ```
 
-Sin descriptores, el S2MM no acepta más datos: la FIFO del canal 1 se llena con 4 paquetes
-(2048 muestras, ~2 ms) y desde ahí cada muestra se pierde. En 10 ms se pierden unas 8000:
-el contador **satura en 255**. Esto es lo que la etapa 3 debe evitar re-armando descriptores a
-tiempo.
+por este bloque (lee los contadores **antes** de parar la rampa):
+
+```c
+    {
+        UINTPTR rxb = Mcdma.Config.BaseAddress + XMCDMA_RX_OFFSET;
+        XTime now;
+
+        XTime_GetTime(&now);
+        xil_printf("after %d us: ramp %d overflow %d, packets dropped by S2MM: ch%d %d, total %d\r\n",
+                   (int)((now - t0) / (COUNTS_PER_SECOND / 1000000U)),
+                   RAMP_CH, (int)ramp_overflow(RAMP_CH), RAMP_CH,
+                   (int)XMcdma_ReadReg(rxb, XMCDMA_PKTDROP_OFFSET +
+                                            (RAMP_CH - 1) * XMCDMA_NXTCHAN_OFFSET),
+                   (int)XMcdma_ReadReg(rxb, XMCDMA_CPKTDROP_OFFSET));
+    }
+```
+
+Predicción: entre el arranque y esta línea pasan ~60 ms, casi todo imprimiendo las líneas de los
+descriptores por la UART. A un paquete cada 512 µs son ~115 paquetes, y solo 8 tenían
+descriptor: **~107 descartados**, y aun así **`overflow 0`**: la rampa nunca notó nada, porque el
+S2MM siguió aceptando el stream (y tirándolo).
+
+Esto cambia la etapa 3: si el PS no re-arma descriptores a tiempo, lo que se pierde son
+**paquetes enteros** (contador de *packet drop*), no muestras sueltas. El `overflow` de la rampa
+solo mide si el ancho de banda hacia la DDR alcanza.
 
 ## Checklist
 
-- [ ] `xsct.bat platform.tcl ramp` y `xsct.bat app.tcl ramp` crean `mcdma_ramp_platform` y `ramp_app`.
-- [ ] Etapa 1: 8/8 descriptores, `status 0x8C000800`, `TID 1 TDEST 0`, `TUSER 0..7`.
-- [ ] Etapa 1: 4096 palabras continuas, 0 gaps, overflow 0, ~4.1 ms.
+- [x] `xsct.bat platform.tcl ramp` y `xsct.bat app.tcl ramp` crean `mcdma_ramp_platform` y `ramp_app`.
+- [x] Etapa 1: 8/8 descriptores, `status 0x8C000000`, `TID 1 TDEST 0`, `TUSER 0..7`.
+- [x] Etapa 1: 4096 palabras continuas, 0 gaps, overflow 0, 4107 µs (rampa sola 4096 µs).
+- [ ] Experimento B: paquetes descartados por el S2MM contados.
 - [ ] Experimento A (periodo 1): tiempo, overflow y gaps anotados.
