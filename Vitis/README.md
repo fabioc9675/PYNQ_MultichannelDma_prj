@@ -47,6 +47,26 @@ xsct.bat -eval "setws .; app build -name mcdma_app"
 
 O desde la GUI: *Vitis → File → Open Workspace →* esta carpeta `Vitis/`.
 
+### Sin el servidor de Vitis (si `app build` se cuelga o da `Invalid Workspace`)
+
+`app.tcl` y `app build` usan el servidor de Vitis (`eclipse.exe`); en algún PC se queda colgado.
+Basta con que `platform.tcl` haya generado el BSP (`libxil.a`): se compila directo con el gcc
+de Vitis, en ~1 s (Git Bash, desde esta carpeta; ejemplo para `ramp_app`, cambia `C:` por tu
+disco si Xilinx está en otro):
+
+```bash
+export PATH="/c/Xilinx/Vitis/2022.2/bin:/c/Xilinx/Vitis/2022.2/gnu/aarch32/nt/gcc-arm-none-eabi/bin:$PATH"
+B=mcdma_ramp_platform/export/mcdma_ramp_platform/sw/mcdma_ramp_platform/standalone_domain
+mkdir -p ramp_app/Debug
+arm-none-eabi-gcc -mcpu=cortex-a9 -mfpu=vfpv3 -mfloat-abi=hard -O0 -g -Wall \
+  -specs=ramp_app/src/Xilinx.spec -I$B/bspinclude/include -L$B/bsplib/lib \
+  -Wl,-T,ramp_app/src/lscript.ld ramp_app/src/main.c \
+  -Wl,--start-group,-lxil,-lgcc,-lc,--end-group -o ramp_app/Debug/ramp_app.elf
+```
+
+`run.tcl` no usa ese servidor (solo `hw_server`) y toma bitstream y `ps7_init` de
+`<plataforma>/hw/`.
+
 ## Ejecutar en la placa (JTAG)
 
 1. PYNQ-Z2 con el jumper de boot en **JTAG**, USB conectado y encendida.
