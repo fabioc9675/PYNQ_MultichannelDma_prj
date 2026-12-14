@@ -585,6 +585,8 @@ PASS: 8 packets of 2048 bytes from ramp 1, no sample lost
 - **`overflow 0`** con 90 paquetes tirados: la rampa no se entera. El S2MM descarta el paquete
   entero a la velocidad del stream (no frena `TREADY`), por eso los 8 primeros siguen intactos
   (0 gaps) y el SR conserva el bit 4 (PKTDROP) igual que en la etapa 1.
+- **Por qué 50 ms y no 60**: cada línea de la UART tardó ~5,7 ms, no 7. Otra corrida en la
+  PYNQ-Z1 con el mismo bitstream dio `after 50343 us … ch1 90, total 90`: el mismo resultado.
 
 Esto cambia la etapa 3: si el PS no re-arma descriptores a tiempo, lo que se pierde son
 **paquetes enteros** (contador de *packet drop*), no muestras sueltas. El `overflow` de la rampa
@@ -606,7 +608,7 @@ solo cambia el bitstream.
    ```
 
    Borrar la carpeta es importante: `run.tcl` programa el primer `.bit` que encuentra en
-   `mcdma_ramp_platform/export/.../hw`, y el nombre del `.bit` lleva la versión.
+   `mcdma_ramp_platform/hw`, y el nombre del `.bit` lleva la versión.
 
 2. En `main.c`, el periodo a 1, igual que en el experimento A (el bloque del experimento B puede
    quedarse; con periodo 1 contará muchos más paquetes descartados, y no importa):
@@ -646,6 +648,7 @@ escrituras deja pendientes a la vez; eso se ve en su configuración y en el HDL 
 - [x] `./xsct.sh platform.tcl ramp` y `./xsct.sh app.tcl ramp` crean `mcdma_ramp_platform` y `ramp_app`.
 - [x] Etapa 1: 8/8 descriptores, `status 0x8C000000`, `TID 1 TDEST 0`, `TUSER 0..7`.
 - [x] Etapa 1: 4096 palabras continuas, 0 gaps, overflow 0, 4107 µs (rampa sola 4096 µs).
-- [x] Experimento B: 90 paquetes descartados en 50 344 µs (98 hechos − 8 con descriptor), overflow 0.
+- [x] Experimento B: 90 paquetes descartados en 50 344 µs (98 hechos − 8 con descriptor), overflow 0;
+      repetido en la Z1 (50 343 µs, 90).
 - [x] Experimento A (periodo 1): 98 µs, 188 muestras perdidas desde la palabra 3953, S2MM a ~180 MB/s.
 - [ ] Experimento A' (periodo 1, HP0 con interconnect propio): tiempo y pérdidas comparados con A.

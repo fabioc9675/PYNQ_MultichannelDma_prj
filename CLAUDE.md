@@ -166,6 +166,15 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           3953, patrón 16 pasan / ~19 se pierden → S2MM a ~180 MB/s (una ráfaga de 64 B cada
           ~350 ns). En la iteración 1 el S2MM hacía ~306 MB/s con HP0 por `axi_mem_intercon`
           propio; aquí va por el crossbar 3×3 compartido: sospecha principal, sin demostrar.
+    - [x] Segundo PC (casa del usuario, Vivado/Vitis 2022.2 en `D:\Xilinx`, placa **PYNQ-Z1**): la
+          etapa 1 da la misma salida que en la Z2 con el mismo bitstream (sin pines PL; PS igual:
+          50 MHz, DDR3 16 bits 525 MHz, UART0 MIO 14..15). `Products/` ya se versiona. Allí el
+          servidor de Vitis (`eclipse.exe`) se colgaba en `app build`: causa encontrada (eclipse corre
+          `which sdscc` y no lee su stderr; con PATH largo se bloquean los dos) y resuelta con
+          `Vitis/xsct.sh`. El flujo alternativo (`arm-none-eabi-gcc` contra el BSP, `Vitis/README.md`)
+          sigue documentado; `run.tcl` lee de `<plataforma>/hw/`.
+    - [x] Exp. B repetido en la Z1 (otra corrida): 50 343 µs, PKTDROP ch1 = CPKTDROP = **90**,
+          overflow 0. Igual que la entrada de arriba.
     - [ ] **Separar HP0 (opción A, acordada):** mismo proyecto `mcdma_ramp`, el usuario edita el BD
           con `docs/05` §5.7 (pasos 16–22): `ps7_0_axi_periph` 3×3 → 1×2 (GP0 → GPIO, MCDMA) y
           `axi_mem_intercon` nuevo 2×1 (S00 = S2MM, S01 = SG → HP0), relojes FCLK0 y resets

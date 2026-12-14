@@ -16,7 +16,9 @@ switch -- $which {
   default { error "Unknown design '$which': use mcdma (default) or ramp" }
 }
 
-set hw  [file normalize $platform/export/$platform/hw]
+# $platform/hw is filled by "platform create" (XSA, bitstream, ps7_init);
+# export/$platform/hw may be incomplete if "platform generate" failed.
+set hw  [file normalize $platform/hw]
 set xsa $hw/${proj}_bd_wrapper.xsa
 set bit [lindex [glob -nocomplain $hw/*.bit] 0]
 set elf [file normalize $app/Debug/$app.elf]
