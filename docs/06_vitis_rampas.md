@@ -8,7 +8,7 @@ programa completo que creas en `Vitis/ramp_app/src/main.c`; las siguientes son c
 | Etapa | Qué aprende | Estado |
 |---|---|---|
 | 1 | Una rampa (canal 1) por polling: control por GPIO, continuidad, sideband, paquetes descartados, caudal | ✅ verificada en la placa |
-| 2 | Las 4 rampas a la vez: el switch reparte por `TDEST`, cada una en su canal; caudal real del S2MM | escrita, falta la placa |
+| 2 | Las 4 rampas a la vez: el switch reparte por `TDEST`, cada una en su canal; caudal real del S2MM | ✅ verificada en la placa (falta el exp. C) |
 | 3 | Streaming continuo: anillo de descriptores re-armado en la interrupción; caudal máximo sin overflow | — |
 
 Diferencia de fondo con la iteración 1: allí el PS decidía **cuándo** salían los datos (al
@@ -1341,12 +1341,11 @@ static void print_regs(XMcdma *dma)
 </details>
 
 Compilado con el toolchain de Vitis contra el BSP de `mcdma_ramp_platform`, sin warnings con
-`-Wall -Wextra`. Todavía no se ha probado en la placa.
+`-Wall -Wextra`, y verificado en la placa.
 
-### Salida esperada
+### Salida en la placa
 
-Con `RAMP_PERIOD` 100. Los tiempos son aproximados, y el orden en que acaban los canales 2..4
-depende de por dónde empiece el *round-robin* del switch:
+Con `RAMP_PERIOD` 100:
 
 ```
 === Iteration 2, stage 2: 4 PL ramps -> S2MM ch1..4 (polling) ===
@@ -1362,14 +1361,15 @@ RX ch1 BD 7: 2048 bytes, status 0x8C000000, TID 1 TDEST 0 TUSER 7
 RX ch1: 8/8 descriptors completed, 0 wrong
 RX ch2 BD 0: 2048 bytes, status 0x8C000000, TID 2 TDEST 1 TUSER 0
 ...
+RX ch4 BD 7: 2048 bytes, status 0x8C000000, TID 4 TDEST 3 TUSER 7
 RX ch4: 8/8 descriptors completed, 0 wrong
-arrival order: 1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4
-ch1: last packet at ~4107 us, ramp overflow 0, packets dropped 0
-ch2: last packet at ~4112 us, ramp overflow 0, packets dropped 0
-ch3: last packet at ~4117 us, ramp overflow 0, packets dropped 0
-ch4: last packet at ~4122 us, ramp overflow 0, packets dropped 0
-counters read at ~4122 us, then the ramps were stopped
-32 packets (64 KB) in ~4122 us (ramps alone: 4096 us at 1000 ns per sample): 15 MB/s
+arrival order: 1 3 4 2 1 3 4 2 1 3 4 2 1 3 4 2 1 3 4 2 1 3 4 2 1 3 4 2 1 3 4 2
+ch1: last packet at 4103 us, ramp overflow 0, packets dropped 0
+ch2: last packet at 4120 us, ramp overflow 0, packets dropped 0
+ch3: last packet at 4108 us, ramp overflow 0, packets dropped 0
+ch4: last packet at 4114 us, ramp overflow 0, packets dropped 0
+counters read at 4120 us, then the ramps were stopped
+32 packets (64 KB) in 4120 us (ramps alone: 4096 us at 1000 ns per sample): 15 MB/s
 S2MM: CCR 0x00010101 CSR 0x00000002 CHEN 0x0000000F ERR 0x00000000, dropped 4
 ch1: S2MM CR 0x00010101 SR 0x00010131, dropped 1
 ch2: S2MM CR 0x00010101 SR 0x00010131, dropped 1
@@ -1377,8 +1377,8 @@ ch3: S2MM CR 0x00010101 SR 0x00010131, dropped 1
 ch4: S2MM CR 0x00010101 SR 0x00010131, dropped 1
 ch1 first words: 0x10000000 0x10000001 0x10000002 ... last 0x10000FFF
 check_data ch1: 4096 words, 0 foreign, 0 gaps, 0 samples lost
-ch2 first words: 0x20000000 0x20000001 0x20000002 ... last 0x20000FFF
 ...
+ch4 first words: 0x40000000 0x40000001 0x40000002 ... last 0x40000FFF
 check_data ch4: 4096 words, 0 foreign, 0 gaps, 0 samples lost
 PASS: 4 ramps x 8 packets of 2048 bytes, each in its channel, no sample lost
 ```
@@ -1390,9 +1390,15 @@ Qué mirar:
   (*High TDEST* en 0, [guía 5, paso 12](05_rampas_pl.md#paso-12--configurar-el-switch)).
   Palabras de otro canal en medio de un buffer (`foreign`) indicarían que el switch no arbitra en
   `TLAST`.
-- **El orden `1 2 3 4`**: las cuatro rampas cierran el paquete *k* en el mismo ciclo, las cuatro
-  FIFO lo sueltan a la vez y el switch los pasa uno detrás de otro. Cada paquete tarda 512 ciclos
-  (~5 µs), así que los canales acaban escalonados ~5 µs.
+- **El orden `1 3 4 2`, siempre el mismo.** Las cuatro rampas cierran el paquete *k* en el mismo
+  ciclo, las cuatro FIFO lo sueltan a la vez y el switch los pasa uno detrás de otro. Cada paquete
+  tarda 512 ciclos (~5 µs), y por eso los canales acaban escalonados ~5–6 µs en ese mismo orden
+  (4103, 4108, 4114, 4120 µs). Yo esperaba `1 2 3 4`, pero el *round-robin* del switch
+  (`axis_switch_v1_1_27_arb_rr`) no es un puntero que pasa al siguiente puerto. Gira un contador y
+  una tabla de prioridades **en cada ciclo en que está libre**, así que quién gana depende del
+  ciclo en que llegan las peticiones. Como las rampas son síncronas, ese ciclo se repite en cada
+  ronda y el orden también. Lo que importa sí se cumple: es justo (un paquete de cada canal por
+  ronda) y ninguno se cuela en medio de otro.
 - **Descartados: 0 al leer, 1 por canal al final.** Al leer los contadores ninguna rampa había
   terminado su 9.º paquete. Al quitarles el enable lo terminan (no dejan paquetes a medias), y
   ese paquete llega a un canal sin descriptores: se descarta. Por eso el SR tiene el bit de
@@ -1434,5 +1440,6 @@ ventaja antes de terminar sus 4096 palabras, es decir, si **r · P < 2**. Con r 
 - [x] Experimento B: 90 paquetes descartados en 50 344 µs (98 hechos − 8 con descriptor), overflow 0;
       repetido en la PYNQ-Z1 con el mismo resultado.
 - [x] Experimento A (periodo 1): 52 µs, 0 muestras perdidas, stream a 0,996 palabras/ciclo.
-- [ ] Etapa 2: 4 × 8/8, cada canal con su `TID`/`TDEST`/`TUSER` y datos continuos, `CHEN 0xF`.
+- [x] Etapa 2: 4 × 8/8, cada canal con su `TID`/`TDEST`/`TUSER` y datos continuos, `CHEN 0xF`,
+      orden `1 3 4 2` estable, 4120 µs, 1 paquete descartado por canal al parar.
 - [ ] Experimento C: tiempo y pérdidas con `RAMP_PERIOD` 4, 3, 2, 1 → r del S2MM con 4 canales.
