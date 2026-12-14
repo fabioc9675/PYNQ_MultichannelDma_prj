@@ -2,28 +2,41 @@
 
 Mismo bitstream de las rampas (`mcdma_ramp`), mismo MCDMA, pero ahora lo maneja un **programa en C
 que corre en el Linux de PYNQ**, en espacio de usuario: sin el driver `xilinx_dma` del kernel, sin
-Python y sin Vitis. Es el paso previo a PetaLinux: el mismo código servirá allí cambiando solo la
-forma de abrir la memoria.
+Python y sin Vitis. Es el paso previo a PetaLinux: allí cambiará solo la forma de conseguir la
+memoria.
 
 ## Qué cambia respecto a Vitis bare-metal
 
 | Tema | Vitis bare-metal | C en Linux (usuario) |
 |---|---|---|
 | Registros del MCDMA y el GPIO | Direcciones físicas, directas | `mmap()` de **`/dev/mem`**: el programa ve una dirección **virtual** de esa ventana |
-| Memoria para descriptores y buffers | Cualquier arreglo en la DDR | Tiene que ser **físicamente contigua** y saber su **dirección física**: la da el módulo **u-dma-buf** |
+| Memoria para descriptores y buffers | Cualquier arreglo en la DDR | Tiene que ser **físicamente contigua** y hay que saber su **dirección física**: en PYNQ la da **XRT** (la CMA, como `allocate()`) |
 | Direcciones en los descriptores | La misma para la CPU y el DMA | **Dos direcciones por bloque**: la virtual para leer/escribir desde C, la **física** para `NXTDESC`, `BUFFER_ADDRESS`, `CURDESC` y `TAILDESC` |
-| Caché | `Xil_DCacheFlush/Invalidate` | La memoria del u-dma-buf se mapea **sin caché** (`O_SYNC`): no hay que hacer nada |
-| Permisos | Todo vale | Hace falta **root** (`sudo`) para `/dev/mem` y `/dev/udmabuf0` |
+| Caché | `Xil_DCacheFlush/Invalidate` | La memoria se mapea **sin caché**: no hay que hacer nada |
+| Permisos | Todo vale | Hace falta **root** (`sudo`) para `/dev/mem` |
 
 Por eso el driver `xmcdma` de Vitis no sirve tal cual: guarda punteros de la CPU en `NXTDESC`, y
 aquí el puntero de la CPU (virtual) y el del DMA (físico) son distintos.
 
-**Por qué u-dma-buf y no lo que usa PYNQ.** PYNQ 3.1 reserva memoria con **XRT** (`zocl`,
-`/dev/dri/renderD128`), y desde C se podría usar su API. Pero eso ata la librería a PYNQ. u-dma-buf
-es un módulo pequeño que reserva un buffer en la CMA y expone su dirección física en `/sys`. Es lo
-que usaremos en PetaLinux. Y la placa lo permite: el kernel trae sus headers
-(`/lib/modules/$(uname -r)/build`) y no tiene `CONFIG_STRICT_DEVMEM`, así que `/dev/mem` puede
-mapear cualquier dirección física.
+## De dónde sale la memoria DMA
+
+Hay tres formas de conseguir, desde espacio de usuario, memoria contigua con su dirección física:
+
+| Opción | En esta imagen de PYNQ (3.1.1, kernel 6.6.10) |
+|---|---|
+| Módulo **u-dma-buf** | **No compila.** El kernel se compiló con GCC 12.2 y el `gcc` de Ubuntu es el 11 (no entiende `-ftrivial-auto-var-init`); con `gcc-12` faltan headers generados (`asm/bitsperlong.h`), y `make modules_prepare` entra en una recursión infinita: el `/lib/modules/.../build` de la imagen no es un árbol de kernel completo |
+| **`/dev/dma_heap`** (asignador estándar de Linux) | No está en este kernel |
+| **XRT** (driver `zocl`), lo que usa PYNQ por dentro | **Sí.** Es lo que usamos |
+
+Con XRT, `xrtBOAlloc()` reserva un buffer de la CMA, `xrtBOMap()` lo mapea en el programa y
+`xrtBOAddress()` devuelve su dirección física. En el código de `zocl` (XRT 2.17) se ve que un
+buffer **normal** (no `cacheable`) se mapea con `dma_mmap_wc`, es decir, **sin caché**; y que si el
+banco de memoria pedido no existe en el xclbin cargado, reserva de la CMA igual (con un aviso en
+`dmesg`).
+
+**u-dma-buf queda para PetaLinux.** Está en el repo como submódulo (`Linux/udmabuf`, `v5.9.0`).
+En PetaLinux se compila como receta de Yocto, con el árbol del kernel completo, y sustituirá a XRT
+en la capa de plataforma.
 
 ## La librería
 
@@ -32,7 +45,7 @@ Son dos capas, para que pasar a PetaLinux cambie solo la de abajo:
 ```
 ramp_test.c        la prueba (como la etapa 1 de Vitis)
 mcdma_user.c/.h    capa MCDMA: reset, cadena de descriptores, arranque del canal
-linux_mem.c        capa de plataforma: /dev/mem (registros) y u-dma-buf (memoria DMA)
+pynq_mem.c         capa de plataforma: /dev/mem (registros) y XRT (memoria DMA)
 ```
 
 Todo va en el repo, en **`Linux/mcdma_user/`**, y se compila en la placa con su `gcc`.
@@ -41,74 +54,31 @@ Todo va en el repo, en **`Linux/mcdma_user/`**, y se compila en la placa con su 
 
 ### Liberar la CMA
 
-En la placa había `CmaFree: 22488 kB` de 128 MB: algo retiene memoria CMA, casi seguro kernels de
-Jupyter abiertos. En Jupyter, pestaña **Running → Shut Down All**. Después, en una terminal de la
-placa:
+En Jupyter, pestaña **Running → Shut Down All**. Después, en una terminal de la placa:
 
 ```bash
 grep -i cma /proc/meminfo
 ```
 
-`CmaFree` debería subir cerca de los 128 MB.
+Con los kernels apagados quedaron ~49 MB libres de 128. Sobra: la etapa 1 pide 4 MB.
 
-### u-dma-buf como submódulo del repo
+### Headers de XRT
 
-u-dma-buf ([ikwzm/udmabuf](https://github.com/ikwzm/udmabuf), licencia GPL-2.0 o MIT) va en el
-repo como **submódulo**, igual que Hog, fijado en la versión **`v5.9.0`**. Así el repo siempre
-compila la misma versión, y la tendremos a mano para PetaLinux.
-
-En el **PC**, en **Git Bash**, desde la raíz del repo (una sola vez):
+En la placa:
 
 ```bash
-cd /c/GitHub/PYNQ_MultichannelDma_prj
-git submodule add https://github.com/ikwzm/udmabuf.git Linux/udmabuf
-git -C Linux/udmabuf checkout v5.9.0
-git add .gitmodules Linux/udmabuf
-git commit -m "Add u-dma-buf v5.9.0 as a submodule"
+ls /usr/include/xrt/ | head
+ls /usr/include/uuid/uuid.h || sudo apt install -y uuid-dev
 ```
 
-- `git submodule add` clona el repo en `Linux/udmabuf` y lo anota en `.gitmodules`.
-- `checkout v5.9.0` mueve el submódulo a esa versión; el commit guarda **ese commit exacto**.
-- `git -C <carpeta>` corre el comando dentro de la carpeta sin hacer `cd`.
-- En otro PC (o en un clon nuevo) el submódulo llega vacío hasta que corres
-  `git submodule update --init` (o clonas con `--recurse-submodules`, como por Hog).
+Los headers de XRT ya vienen con PYNQ (`/usr/include/xrt`). Uno de ellos incluye
+`uuid/uuid.h`, del paquete `uuid-dev`: si no está, el `apt` lo instala (la fecha de la placa tiene
+que estar bien, ver abajo).
 
-**Por qué no se clona en la placa.** `git clone` en la PYNQ falla con `server certificate
-verification failed`: la placa no tiene batería de reloj y, si no sincronizó la hora por NTP,
-arranca con una fecha vieja, así que el certificado de GitHub le parece inválido. Se copia desde el
-PC.
-
-### Copiar, compilar y cargar el módulo
-
-En el **PC**, en Git Bash, desde la raíz del repo:
-
-```bash
-scp -r Linux/udmabuf xilinx@pynq:~/
-```
-
-> Si `scp` dice `REMOTE HOST IDENTIFICATION HAS CHANGED` (la Z1 y la Z2 se llaman las dos `pynq`),
-> borra la clave vieja con `ssh-keygen -R pynq` y repite.
-
-En la **placa** (terminal de Jupyter o SSH, usuario `xilinx`). Primero la hora: si `date` muestra
-una fecha vieja, corrígela, o `make` se queja de archivos "con fecha en el futuro":
-
-```bash
-date
-sudo date -s "2026-12-14 13:00"      # solo si la fecha está mal; pon la hora actual
-cd ~/udmabuf
-make all
-sudo insmod u-dma-buf.ko udmabuf0=4194304
-sudo dmesg | tail -6
-ls -l /dev/udmabuf0
-cat /sys/class/u-dma-buf/udmabuf0/phys_addr /sys/class/u-dma-buf/udmabuf0/size
-```
-
-- `make all` compila el módulo contra los headers del kernel de la placa (~1 min).
-- `udmabuf0=4194304`: un buffer de **4 MB**. La etapa 1 usa 16,5 KB; el resto queda para las
-  siguientes etapas.
-- `dmesg` debe mostrar `driver version = 5.9.0`, `phys address = 0x...` y
-  `buffer size = 4194304`; la misma dirección sale en `phys_addr`.
-- **No es permanente**: después de reiniciar la placa hay que repetir el `insmod` (el `make` no).
+**La fecha.** La placa no tiene batería de reloj; si no sincronizó por NTP, arranca con una fecha
+vieja y fallan `git clone` (`server certificate verification failed`) y `apt update`
+(`Release file is not valid yet`). Revisa con `date` y corrige con, por ejemplo,
+`sudo date -s "2026-12-14 15:00"`.
 
 ### Cargar el overlay
 
@@ -133,9 +103,10 @@ Crea `Linux/mcdma_user/` en el repo con estos cinco archivos.
  * mcdma_user.h - AXI MCDMA (S2MM) from Linux user space, without a kernel driver.
  *
  * Two layers:
- *   - Platform (linux_mem.c): register windows through /dev/mem, and DMA memory
- *     from u-dma-buf (/dev/udmabufN). Every block has two addresses: a virtual
- *     one for the CPU and a physical one for the DMA.
+ *   - Platform (pynq_mem.c): register windows through /dev/mem, and DMA memory
+ *     from the CMA through XRT (the zocl driver, as PYNQ does). Every block has
+ *     two addresses: a virtual one for the CPU and a physical one for the DMA.
+ *     On PetaLinux only this layer changes (u-dma-buf).
  *   - MCDMA (mcdma_user.c): reset, descriptor chains, channel start.
  *     The descriptors (NXTDESC, BUFFER_ADDRESS) and the CURDESC/TAILDESC
  *     registers always hold PHYSICAL addresses.
@@ -170,18 +141,18 @@ static inline void mmio_write(const mmio_t *m, uint32_t off, uint32_t val)
     m->regs[off / 4] = val;
 }
 
-/* DMA memory: one u-dma-buf buffer, physically contiguous, mapped without
-   CPU cache (O_SYNC), so no flush/invalidate is needed. Blocks are carved
-   from it in order (bump allocator). */
+/* DMA memory: one physically contiguous buffer, mapped without CPU cache,
+   so no flush/invalidate is needed. Blocks are carved from it in order
+   (bump allocator). */
 typedef struct {
-    int fd;
+    void *dev, *bo;             /* platform handles (XRT device and buffer) */
     volatile uint8_t *virt;     /* virtual address of the whole buffer */
     uint32_t phys;              /* physical address of the whole buffer */
     size_t size;
     size_t used;
 } dmamem_t;
 
-int  dmamem_open(dmamem_t *d, const char *name);   /* name: "udmabuf0" */
+int  dmamem_open(dmamem_t *d, size_t size);
 void dmamem_close(dmamem_t *d);
 /* Returns the virtual address of `bytes` bytes aligned to `align` (power of 2),
    and their physical address in *phys; NULL if the buffer is full. */
@@ -250,20 +221,22 @@ void     mcdma_s2mm_print_regs(const mmio_t *mc, int nch);
 #endif
 ```
 
-**`linux_mem.c`** — la capa de plataforma. `mmio_open()` mapea una ventana de `/dev/mem`;
-`dmamem_open()` lee `phys_addr` y `size` de `/sys/class/u-dma-buf/udmabuf0/` y mapea
-`/dev/udmabuf0` con `O_SYNC` (sin caché):
+**`pynq_mem.c`** — la capa de plataforma. `mmio_open()` mapea una ventana de `/dev/mem`;
+`dmamem_open()` pide a XRT un buffer normal (sin caché) y guarda sus dos direcciones:
 
 ```c
 /*
- * linux_mem.c - Platform layer for Linux: registers through /dev/mem,
- * DMA memory from u-dma-buf. Needs root (sudo).
+ * pynq_mem.c - Platform layer for the Linux of PYNQ: registers through
+ * /dev/mem, DMA memory from the CMA through XRT (zocl), as PYNQ allocate()
+ * does. A "normal" (not cacheable) XRT buffer is mapped write-combine, that
+ * is, without CPU cache: no flush/invalidate is needed. Needs root (sudo).
  */
 #include <fcntl.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <xrt/xrt_device.h>
+#include <xrt/xrt_bo.h>
 #include "mcdma_user.h"
 
 int mmio_open(mmio_t *m, uint32_t phys, size_t size)
@@ -292,48 +265,30 @@ void mmio_close(mmio_t *m)
     munmap((void *)m->regs, m->size);
 }
 
-/* Reads a number from /sys/class/u-dma-buf/<name>/<attr> (hex with 0x, or decimal) */
-static int udmabuf_attr(const char *name, const char *attr, unsigned long *val)
+int dmamem_open(dmamem_t *d, size_t size)
 {
-    char path[128], text[64];
-    FILE *f;
-    int ok;
+    uint64_t phys;
 
-    snprintf(path, sizeof path, "/sys/class/u-dma-buf/%s/%s", name, attr);
-    f = fopen(path, "r");
-    if (f == NULL) {
-        perror(path);
+    d->dev = xrtDeviceOpen(0);                      /* /dev/dri/renderD128 (zocl) */
+    if (d->dev == NULL) {
+        fprintf(stderr, "xrtDeviceOpen(0) failed\n");
         return -1;
     }
-    ok = fgets(text, sizeof text, f) != NULL;
-    fclose(f);
-    if (!ok)
-        return -1;
-    *val = strtoul(text, NULL, 0);
-    return 0;
-}
-
-int dmamem_open(dmamem_t *d, const char *name)
-{
-    unsigned long phys, size;
-    char dev[64];
-    void *p;
-
-    if (udmabuf_attr(name, "phys_addr", &phys) || udmabuf_attr(name, "size", &size))
-        return -1;
-    snprintf(dev, sizeof dev, "/dev/%s", name);
-    d->fd = open(dev, O_RDWR | O_SYNC);             /* O_SYNC: CPU cache off */
-    if (d->fd < 0) {
-        perror(dev);
+    /* flags 0 = normal (not cacheable): CMA, mapped without cache.
+       Memory bank 0: if the loaded xclbin has no such bank, zocl uses CMA anyway. */
+    d->bo = xrtBOAlloc(d->dev, size, 0, 0);
+    if (d->bo == NULL) {
+        fprintf(stderr, "xrtBOAlloc(%zu bytes) failed\n", size);
+        xrtDeviceClose(d->dev);
         return -1;
     }
-    p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, d->fd, 0);
-    if (p == MAP_FAILED) {
-        perror("mmap u-dma-buf");
-        close(d->fd);
+    d->virt = xrtBOMap(d->bo);
+    phys = xrtBOAddress(d->bo);
+    if (d->virt == NULL || phys > 0xFFFFFFFFu) {
+        fprintf(stderr, "xrtBOMap/xrtBOAddress failed\n");
+        dmamem_close(d);
         return -1;
     }
-    d->virt = p;
     d->phys = (uint32_t)phys;
     d->size = size;
     d->used = 0;
@@ -342,8 +297,8 @@ int dmamem_open(dmamem_t *d, const char *name)
 
 void dmamem_close(dmamem_t *d)
 {
-    munmap((void *)d->virt, d->size);
-    close(d->fd);
+    xrtBOFree(d->bo);                               /* also unmaps it */
+    xrtDeviceClose(d->dev);
 }
 ```
 
@@ -450,10 +405,10 @@ adelante seguido de uno hacia atrás no cambia `samples lost`, pero sí `gaps`.
 ```c
 /*
  * ramp_test.c - Iteration 3, stage 1: one PL ramp -> S2MM channel 1,
- * from C in Linux user space (/dev/mem + u-dma-buf), by polling.
+ * from C in Linux user space (/dev/mem + XRT), by polling.
  * The same test as Vitis stage 1 and PYNQ cell 4.
  *
- * Needs the overlay mcdma_ramp.bit loaded and the u-dma-buf module.
+ * Needs the overlay mcdma_ramp.bit loaded (PYNQ).
  * Build: make        Run: sudo ./ramp_test
  */
 #include <stdio.h>
@@ -465,6 +420,7 @@ adelante seguido de uno hacia atrás no cambia `samples lost`, pero sí `gaps`.
 #define MCDMA_PHYS      0x43C00000u
 #define GPIO_PHYS       0x41200000u
 #define WINDOW          0x10000u
+#define DMA_BYTES       (4u << 20)  /* 4 MB of CMA for descriptors and buffers */
 
 #define RAMP_CH         1
 #define NUM_PKTS        8
@@ -501,10 +457,10 @@ int main(void)
 
     printf("=== Iteration 3, stage 1: PL ramp -> S2MM ch%d, C in Linux user space ===\n", RAMP_CH);
     if (mmio_open(&mcdma, MCDMA_PHYS, WINDOW) || mmio_open(&gpio, GPIO_PHYS, WINDOW)
-        || dmamem_open(&mem, "udmabuf0"))
+        || dmamem_open(&mem, DMA_BYTES))
         return 1;
     printf("MCDMA at 0x%08X, GPIO at 0x%08X (/dev/mem)\n", mcdma.phys, gpio.phys);
-    printf("DMA memory udmabuf0: phys 0x%08X, %zu bytes, uncached\n", mem.phys, mem.size);
+    printf("DMA memory (CMA through XRT): phys 0x%08X, %zu bytes, uncached\n", mem.phys, mem.size);
 
     /* 1. Ramps stopped, MCDMA reset */
     mmio_write(&gpio, GPIO_DATA, CTRL_WORD(0, RAMP_PERIOD));
@@ -515,7 +471,7 @@ int main(void)
     printf("after reset:\n");
     mcdma_s2mm_print_regs(&mcdma, 1);
 
-    /* 2. One descriptor per packet, at physical addresses of the u-dma-buf */
+    /* 2. One descriptor per packet, at physical addresses of the DMA memory */
     if (s2mm_chain_init(&rx, &mem, NUM_PKTS, PKT_WORDS * 4))
         return 1;
     printf("ch%d: %d BDs at 0x%08X, buffers at 0x%08X\n", RAMP_CH, NUM_PKTS, rx.bd_phys, rx.buf_phys);
@@ -582,14 +538,18 @@ int main(void)
 }
 ```
 
-**`Makefile`** (la línea de la receta empieza con un **tabulador**, no con espacios):
+**`Makefile`** (la línea de la receta empieza con un **tabulador**, no con espacios).
+`-I/usr/include/xrt` sirve tanto si los headers están en `/usr/include/xrt/xrt/` como en
+`/usr/include/xrt/`; `-lxrt_coreutil` es la librería de la API de XRT:
 
 ```make
 # Build on the board (PYNQ Linux, gcc): make        Run: sudo ./ramp_test
 CFLAGS ?= -O2 -Wall -Wextra
+CPPFLAGS += -I/usr/include/xrt
+LDLIBS += -lxrt_coreutil
 
-ramp_test: ramp_test.c mcdma_user.c linux_mem.c mcdma_user.h
-	$(CC) $(CFLAGS) -o $@ ramp_test.c mcdma_user.c linux_mem.c
+ramp_test: ramp_test.c mcdma_user.c pynq_mem.c mcdma_user.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ ramp_test.c mcdma_user.c pynq_mem.c $(LDLIBS)
 
 clean:
 	rm -f ramp_test
@@ -605,6 +565,11 @@ Copia la carpeta a la placa desde **Git Bash**, en la raíz del repo:
 scp -r Linux/mcdma_user xilinx@pynq:~/
 ```
 
+> Si `scp` dice `REMOTE HOST IDENTIFICATION HAS CHANGED` (la Z1 y la Z2 se llaman las dos `pynq`),
+> comprueba en la placa la huella con `ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub`; si es la
+> del aviso, borra la clave vieja en el PC con `ssh-keygen -R pynq` y repite. Mientras tanto,
+> `xilinx@192.168.137.129` funciona.
+
 Y en la placa:
 
 ```bash
@@ -616,12 +581,12 @@ sudo ./ramp_test
 ### Salida esperada
 
 Probada en el PC contra un **modelo simulado** del MCDMA y de la rampa (las direcciones físicas
-son las del modelo; en la placa salen las de tu `phys_addr`):
+son las del modelo; en la placa salen las que dé XRT):
 
 ```
 === Iteration 3, stage 1: PL ramp -> S2MM ch1, C in Linux user space ===
 MCDMA at 0x43C00000, GPIO at 0x41200000 (/dev/mem)
-DMA memory udmabuf0: phys 0x1E900000, 4194304 bytes, uncached
+DMA memory (CMA through XRT): phys 0x1E900000, 4194304 bytes, uncached
 after reset:
 S2MM: CCR 0x00010100  CSR 0x00000001 Halted  CHEN 0x00000001  ERR 0x00000000  dropped (total) 0
 ch1: CR 0x00010100  SR 0x00010101
@@ -647,12 +612,15 @@ Qué espero en la placa:
   decenas de µs de más son normales.
 - **1 descartado**: el 9.º paquete, que la rampa termina después de parar (como la etapa 2 de
   Vitis).
-- Si sale `open /dev/mem: Permission denied` o `/sys/class/u-dma-buf/udmabuf0/phys_addr: No such
-  file`, falta el `sudo` o el `insmod`.
+- **Dirección física** dentro de la DDR (por debajo de `0x20000000`: la DDR es de 512 MB). En `sudo dmesg | tail`
+  puede aparecer `Allocating BO from CMA for invalid or unused memory index[0]`: es el aviso de
+  `zocl` del que hablamos arriba, normal.
+- Si sale `open /dev/mem: Permission denied`, falta el `sudo`. Si `make` dice
+  `uuid/uuid.h: No such file`, falta `uuid-dev`.
 
 ## Checklist
 
-- [ ] CMA liberada (`CmaFree` ~128 MB).
-- [ ] u-dma-buf como submódulo en `Linux/udmabuf` (`v5.9.0`).
-- [ ] u-dma-buf compilado y cargado: `/dev/udmabuf0`, 4 MB, `phys_addr`.
+- [x] CMA liberada (~49 MB libres de 128).
+- [x] u-dma-buf como submódulo en `Linux/udmabuf` (`v5.9.0`), para PetaLinux. En PYNQ no compila.
+- [ ] Headers de XRT y `uuid-dev` en la placa.
 - [ ] Etapa 1: `make` sin warnings, 8/8, `0x8C000800`, TID 1 TDEST 0 TUSER 0..7, gaps 0, ~4100 µs.

@@ -283,18 +283,24 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
       el usuario; compila en la placa con `make`, corre con `sudo`). Placa (PYNQ 3.1.1, kernel
       6.6.10-xilinx-v2024.1): sin `CONFIG_STRICT_DEVMEM`, headers del kernel en `/lib/modules/.../build`,
       XRT 2.17 (`/usr/include/xrt`), CMA 128 MB (solo 22 MB libres con kernels de Jupyter abiertos).
-      PYNQ 3.1 en Zynq-7000 reserva memoria con **XRT/zocl**, no `xlnk`. Elegido **u-dma-buf**
-      (ikwzm, **submódulo `Linux/udmabuf` en `v5.9.0`**, lo agrega el usuario; se copia con `scp` porque
-      `git clone` en la placa falla por la fecha sin NTP; `make all` + `insmod u-dma-buf.ko udmabuf0=4194304`
-      en la placa, no persiste al reiniciar)
-      + `/dev/mem` para registros: el mismo código servirá en PetaLinux. Librería en dos capas:
-      `linux_mem.c` (plataforma: `mmio_t`, `dmamem_t` con virt/phys, `O_SYNC` = sin caché) y
-      `mcdma_user.c` (reset, `s2mm_chain_init` con direcciones físicas, `mcdma_s2mm_start`). Sin
-      `memset` sobre memoria sin caché. El overlay lo carga PYNQ (celda 1 del notebook y apagar el
-      kernel). Verificado en el PC: compila sin warnings con `arm-linux-gnueabihf-gcc` 11.2 (Vitis) a
-      -O0/-O2, y PASS contra un modelo simulado (`sim_mem.c` en el scratchpad, reemplaza
-      `linux_mem.c`); mutantes detectados: direcciones virtuales en el BD, salto ±1 (por eso `gaps`,
-      el `samples lost` neto lo escondía; el notebook tiene el mismo punto ciego).
+      PYNQ 3.1 en Zynq-7000 reserva memoria con **XRT/zocl**, no `xlnk`. Intentado **u-dma-buf**
+      (submódulo `Linux/udmabuf` en `v5.9.0`, commit del usuario `029ae76`; se copia con `scp` porque
+      `git clone` en la placa falla por la fecha sin NTP): **no compila en esta imagen** (kernel hecho
+      con GCC 12.2, el gcc de Ubuntu es 11.2 y no entiende `-ftrivial-auto-var-init`; con `gcc-12`
+      faltan headers generados `asm/bitsperlong.h`; `modules_prepare` se va en recursión infinita en
+      `prepare0`: el `build` de la imagen no es un árbol completo). Sin `/dev/dma_heap`. **Elegido
+      XRT** para PYNQ: `xrtDeviceOpen(0)`, `xrtBOAlloc(dev, size, 0, 0)`, `xrtBOMap`, `xrtBOAddress`
+      (`-lxrt_coreutil`, `-I/usr/include/xrt`, necesita `uuid/uuid.h` = `uuid-dev`). Según el código
+      de zocl 2.17: BO normal = CMA mapeada con `dma_mmap_wc` (sin caché); banco inexistente → CMA
+      igual con `DRM_WARN`. u-dma-buf queda para PetaLinux (receta de Yocto). Librería en dos capas:
+      `pynq_mem.c` (plataforma: `mmio_t`, `dmamem_t` con virt/phys) y `mcdma_user.c` (reset,
+      `s2mm_chain_init` con direcciones físicas, `mcdma_s2mm_start`). Sin `memset` sobre memoria sin
+      caché. El overlay lo carga PYNQ (celda 1 del notebook y apagar el kernel). Verificado en el PC:
+      compila sin warnings con `arm-linux-gnueabihf-gcc` 11.2 (Vitis) a -O0/-O2 contra los headers
+      de XRT 2.17 bajados de GitHub (uuid con stub), sin enlazar; y PASS contra un modelo simulado
+      (`sim_mem.c` en el scratchpad, reemplaza `pynq_mem.c`); mutantes detectados: direcciones
+      virtuales en el BD, salto ±1 (por eso `gaps`, el `samples lost` neto lo escondía; el notebook
+      tiene el mismo punto ciego).
   - [ ] Etapa 1 (1 rampa, P = 100, 8×2 KB, polling): predicción ~4100 µs, 1 descartado, `0x8C000800`.
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
