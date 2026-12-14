@@ -589,6 +589,14 @@ Como los quitados son los últimos (`S01`, `S02`, `M02`), lo que queda sigue igu
 `M_AXI_GP0`, `M00_AXI` → GPIO, `M01_AXI` → `S_AXI_LITE` del MCDMA. Sus pines `S01/S02/M02_ACLK` y
 `_ARESETN` desaparecen solos.
 
+> ⚠️ **A nosotros nos falló.** Tras reconfigurar, la validación dio
+> `[BD 41-758] … not connected to a valid clock source: /ps7_0_axi_periph/xbar/aclk`, con `ACLK` y
+> `ARESETN` del bloque bien conectados por fuera: el interior quedó roto. Lo que funcionó fue
+> **borrar `ps7_0_axi_periph`** y volver a crearlo con *Run Connection Automation* marcando **solo**
+> `axi_gpio_0/S_AXI` y `axi_mcdma_0/S_AXI_LITE` (master `M_AXI_GP0`). La automatización lo crea
+> 1×2 con `FCLK_CLK0` y `peripheral_aresetn`; después revisa en el Address Editor que el GPIO siga
+> en `0x4120_0000` y el MCDMA en `0x43C0_0000`. Si te pasa lo mismo, ve directo a eso.
+
 ### Paso 19 – Un interconnect propio para HP0
 
 *Add IP* → **AXI Interconnect**. Renómbralo **`axi_mem_intercon`** (*Block Properties → Name*,
@@ -672,8 +680,8 @@ Siguiente: [experimento A'](06_vitis_rampas.md#experimento-a-repetir-a-con-hp0-s
 - [x] `Products/mcdma_ramp_bd_wrapper.xsa` sin violaciones de timing. Build
       `mcdma_ramp-v0.0.0-23357BA-dirty` (dirty solo por la fecha del wrapper, ver paso 14; decidimos
       usarlo): WNS +0.268 ns, WHS +0.034 ns, 6612 LUT (12.4 %), 8773 FF (8.3 %), 18.5 BRAM (13 %).
-- [ ] 5.7: `ps7_0_axi_periph` 1×2 (GP0 → GPIO, MCDMA) y `axi_mem_intercon` 2×1 (S2MM, SG → HP0);
-      Address Editor igual; `.bd` revisado y en commit.
+- [x] 5.7: `ps7_0_axi_periph` 1×2 (GP0 → GPIO, MCDMA) y `axi_mem_intercon` 2×1 (S2MM, SG → HP0);
+      Address Editor igual; `.bd` revisado y en commit (`ps7_0_axi_periph` hubo que recrearlo).
 - [ ] 5.7: build nuevo sin violaciones de timing; XSA en `Products/` y en commit.
 
 ## Lo que viene en Vitis

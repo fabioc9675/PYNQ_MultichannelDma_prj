@@ -174,6 +174,10 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           código, periodo 1; predicción r ≈ 0,77 → ~53 µs y 0 pérdidas si el culpable era el crossbar,
           ~98 µs si no (con r ≥ 0,5 ya no se pierde nada: la medida buena es el tiempo). XSA viejo en
           `28546f1`. `hog.sh` y `Vitis/xsct.sh` detectan Xilinx en `/c` o `/d`.
+          BD hecho y revisado en el `.bd`: re-customizar el interconnect 3×3 → 1×2 dejó el `xbar`
+          sin reloj (`BD 41-758`); se arregló borrándolo y recreándolo con Connection Automation
+          (solo GPIO y S_AXI_LITE). Al abrir la GUI desde Git Bash, la carpeta `NA/` apareció en
+          `Hog/Tcl/NA/` (borrarla). Falta: build (`./hog.sh WORKFLOW -recreate mcdma_ramp`) y exp. A'.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
