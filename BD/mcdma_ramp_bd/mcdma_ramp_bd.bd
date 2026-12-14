@@ -2685,10 +2685,10 @@
         "inst_hier_path": "axis_switch_0",
         "parameters": {
           "ARB_ON_MAX_XFERS": {
-            "value": "1"
+            "value": "0"
           },
           "ARB_ON_TLAST": {
-            "value": "0"
+            "value": "1"
           },
           "M00_AXIS_HIGHTDEST": {
             "value": "0x00000003"
