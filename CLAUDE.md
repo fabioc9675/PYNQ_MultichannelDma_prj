@@ -186,7 +186,13 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           BD hecho y revisado en el `.bd`: re-customizar el interconnect 3×3 → 1×2 dejó el `xbar`
           sin reloj (`BD 41-758`); se arregló borrándolo y recreándolo con Connection Automation
           (solo GPIO y S_AXI_LITE). Al abrir la GUI desde Git Bash, la carpeta `NA/` apareció en
-          `Hog/Tcl/NA/` (borrarla). Falta: build (`./hog.sh WORKFLOW -recreate mcdma_ramp`) y exp. A'.
+          `Hog/Tcl/NA/` (borrarla). Build **`mcdma_ramp-v0.0.1-4E5897B`** limpio: WNS +1.204 ns,
+          WHS +0.020 ns, 4970 LUT (antes 6612), 7189 FF, 18.5 BRAM; XSA en `Products/`.
+          **Wrapper:** si Vivado lo regenera tras editar el BD (solo `--Date`/`--Host`), hacer commit
+          de él, no descartarlo: si queda más viejo que el `.bd`, el build lo regenera y sale `-dirty`
+          (causa del `-dirty` del primer build). Lanzar `hog.sh` desde Git Bash, no PowerShell (ventana
+          aparte que se cierra); un `-recreate` paralelo borró `impl_1` y un run quedó colgado en el
+          hook post-bitstream (describe fuera del build tarda 1,6 s; no reproducido). Falta: exp. A'.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de

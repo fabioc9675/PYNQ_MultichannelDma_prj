@@ -640,17 +640,17 @@ Al recablear, las ventanas del MCDMA hacia la DDR pueden quedar sin asignar. Si 
    git diff BD/mcdma_ramp_bd/hdl/mcdma_ramp_bd_wrapper.vhd
    ```
 
-   Si el wrapper cambió **solo** en la línea `--Date`, descártalo (si no, el build sale `-dirty`):
-
-   ```bash
-   git checkout BD/mcdma_ramp_bd/hdl/mcdma_ramp_bd_wrapper.vhd
-   ```
+   Si el wrapper cambió **solo** en `--Date`/`--Host`, **inclúyelo en el commit**, no lo descartes.
+   Vivado regenera el wrapper cuando el `.bd` es más nuevo que él. Si lo descartas, queda "viejo" y
+   el build lo regenera a mitad de camino: el árbol queda modificado y la versión sale `-dirty`.
+   Nos pasó dos veces: en el primer build y aquí, hasta que hicimos commit del wrapper regenerado
+   (`4e5897b`). Con eso el build salió limpio y no volvió a tocarlo.
 
 5. Pégame `git status --short` y, si puedes, una captura del diagrama y del Address Editor; reviso
    el `.bd` antes del commit. Luego:
 
    ```bash
-   git add BD/mcdma_ramp_bd/mcdma_ramp_bd.bd
+   git add BD/mcdma_ramp_bd/mcdma_ramp_bd.bd BD/mcdma_ramp_bd/hdl/mcdma_ramp_bd_wrapper.vhd
    git commit -m "Give S2MM and SG their own interconnect to HP0 in mcdma_ramp_bd"
    ```
 
@@ -665,6 +665,15 @@ Con la GUI cerrada y todo en commit (en **Git Bash**):
 Pégame el final del log (versión, WNS y utilización). Esperado: timing parecido al anterior
 (WNS +0.268 ns) y unos LUT de diferencia (sale un crossbar 3×3 a 64 bits; entran uno 1×2 y otro
 2×1). El nuevo XSA sustituye a `Products/mcdma_ramp_bd_wrapper.xsa`; se versiona en otro commit.
+
+Lánzalo desde una ventana de **Git Bash**, no desde PowerShell: ahí `./hog.sh` abre una ventana
+aparte que se cierra al terminar o al fallar, y no ves la salida. No lo interrumpas aunque se quede
+callado unos minutos: tras la lista de *changelogs* de los IP, Hog calcula hashes de git.
+
+**Resultado: `mcdma_ramp-v0.0.1-4E5897B`** (limpio). WNS **+1.204 ns**, WHS +0.020 ns, **4970 LUT
+(9.3 %)**, 7189 FF (6.8 %), 18.5 BRAM. Frente al primer build: −1642 LUT y −1584 FF, y más holgura
+de setup (+0.268 → +1.204 ns). El crossbar 3×3 de 64 bits, con sus conversores de ancho para GP0 y
+los AXI4-Lite, era la parte más cara del interconnect.
 Siguiente: [experimento A'](06_vitis_rampas.md#experimento-a-repetir-a-con-hp0-separado).
 
 ## Checklist del hardware
@@ -682,7 +691,8 @@ Siguiente: [experimento A'](06_vitis_rampas.md#experimento-a-repetir-a-con-hp0-s
       usarlo): WNS +0.268 ns, WHS +0.034 ns, 6612 LUT (12.4 %), 8773 FF (8.3 %), 18.5 BRAM (13 %).
 - [x] 5.7: `ps7_0_axi_periph` 1×2 (GP0 → GPIO, MCDMA) y `axi_mem_intercon` 2×1 (S2MM, SG → HP0);
       Address Editor igual; `.bd` revisado y en commit (`ps7_0_axi_periph` hubo que recrearlo).
-- [ ] 5.7: build nuevo sin violaciones de timing; XSA en `Products/` y en commit.
+- [x] 5.7: build `mcdma_ramp-v0.0.1-4E5897B` limpio: WNS +1.204 ns, WHS +0.020 ns, 4970 LUT (9.3 %),
+      7189 FF, 18.5 BRAM; XSA en `Products/` y en commit.
 
 ## Lo que viene en Vitis
 
