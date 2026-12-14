@@ -227,6 +227,14 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           P ≤ 2 las pérdidas van en bloques desde 512·k + 3 (el switch vacía las FIFO paquete a
           paquete; FIFO = 2048 + ~3). El canal que va primero en la ronda no pierde. Etapa 3:
           P ≥ 6 con margen (P = 5 justo).
+    - [ ] Etapa 3 escrita (`docs/06` §6.3, 6 cambios sobre la etapa 2; compilada sin warnings,
+          `rx_done` 216 B de pila): anillo de 32 BDs por canal, coalescing 8 (delay 0xFF: el driver
+          rechaza 0), 2000 paquetes por canal a P = 8. `rx_done` revisa sideband, saltos de `TUSER`
+          y solo la primera y la última palabra (última − primera = 511), y re-arma con
+          `ChanSubmit` + **`XMcdma_UpdateChanTDesc`**, no `ChanToHw`: `XMcdma_ChanIntrHandler` marca
+          el canal idle en cada IRQ y `ChanToHw` reescribiría `CURDESC` con el canal en marcha.
+          Esperado: 250 IRQs/canal, 0 descartados, ~199 MB/s, CR 0xFF0800A1. Exp. D: P = 6/5/4;
+          exp. E: COALESCE 1 (CPU) y RING_BDS = COALESCE (descartes; `TUSER` = contador HW).
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
