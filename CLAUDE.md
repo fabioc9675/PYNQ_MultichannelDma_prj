@@ -214,6 +214,13 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           `axi_mem_intercon` propio y el switch comprobado por Tcl; los experimentos quedan como B
           (packet drop) y A (periodo 1, 52 µs). Los tropiezos (crossbar compartido, switch por
           palabra) quedan solo como tabla de síntomas → causa en `docs/06`; la historia, aquí y en git.
+    - [ ] Etapa 2 escrita (`docs/06` §6.2, 7 cambios sobre la etapa 1 + bloque del exp. B; compilada
+          sin warnings con `-Wall -Wextra` contra el BSP del XSA `962B830`): 4 rampas con un solo
+          write del GPIO, `wait_all` hace polling por turnos y guarda orden de llegada; contadores
+          leídos y rampas paradas **antes** de imprimir. Esperado: orden `1 2 3 4`×8, canales
+          escalonados ~5 µs, `CHEN 0xF`, 1 paquete descartado por canal al final (el 9.º, que la
+          rampa termina al deshabilitarla). Exp. C: periodos 4..1 → r del S2MM con 4 canales
+          (predicción ~210 µs para P ≤ 4, pérdidas si r·P < 2).
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de

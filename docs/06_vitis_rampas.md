@@ -8,7 +8,7 @@ programa completo que creas en `Vitis/ramp_app/src/main.c`; las siguientes son c
 | Etapa | Qué aprende | Estado |
 |---|---|---|
 | 1 | Una rampa (canal 1) por polling: control por GPIO, continuidad, sideband, paquetes descartados, caudal | ✅ verificada en la placa |
-| 2 | Las 4 rampas a la vez: el switch reparte por `TDEST`, cada una en su canal | — |
+| 2 | Las 4 rampas a la vez: el switch reparte por `TDEST`, cada una en su canal; caudal real del S2MM | escrita, falta la placa |
 | 3 | Streaming continuo: anillo de descriptores re-armado en la interrupción; caudal máximo sin overflow | — |
 
 Diferencia de fondo con la iteración 1: allí el PS decidía **cuándo** salían los datos (al
@@ -553,6 +553,879 @@ PASS: 8 packets of 2048 bytes from ramp 1, no sample lost
 Para la etapa 2: el S2MM escribe a ~315 MB/s y las cuatro rampas juntas dan 1600/P MB/s, así que
 con **P ≥ 6** debería caber todo.
 
+## 6.2 Etapa 2: las cuatro rampas a la vez
+
+### Qué hace
+
+Lo mismo que la etapa 1, pero con los cuatro canales:
+
+1. Arma **8 descriptores en cada canal** (1..4), cada uno con su zona de descriptores y de datos.
+   `XMcDma_ChanToHw` también enciende el bit del canal en `CHEN`, que tras el reset solo tenía el 1.
+2. Arranca **las cuatro rampas con una sola escritura** del GPIO (`enable = 0xF`): empiezan en el
+   mismo ciclo.
+3. Hace polling de los cuatro canales por turnos, sin imprimir, y apunta **cuándo** termina cada
+   uno y **en qué orden** llegan los paquetes.
+4. Lee `overflow` y los contadores de paquetes descartados, y **para las rampas antes de imprimir
+   nada**. En la etapa 1 el bloque del experimento B imprimía antes de parar, y la rampa siguió
+   ~50 ms sacando paquetes que se descartaron.
+5. Imprime y revisa, canal por canal: `TID` = canal, `TDEST` = canal − 1, `TUSER` 0..7, y datos
+   continuos con el canal en `[31:28]`.
+
+Lo que se prueba es el **switch**: reparte por `TDEST`, y cada canal recibe solo su rampa, en
+paquetes enteros. El S2MM no tiene *scheduler* (el WRR de la iteración 1 era del MM2S): el orden
+de llegada lo decide el *round-robin* del switch, paquete a paquete.
+
+### Los cambios
+
+Parte del `main.c` de la etapa 1 **con el bloque del experimento B**. `setup_rx`, `check_data`
+(salvo una línea) y `ramp_overflow` no cambian.
+
+**Cambio 1 — Constantes.** Reemplaza la línea de `RAMP_CH` por estas dos, y vuelve a poner
+`RAMP_PERIOD` en **100**:
+
+```c
+#define NUM_RAMPS          4             /* ramps = S2MM channels 1..4  */
+#define RAMP_MASK          ((1U << NUM_RAMPS) - 1)
+```
+
+```c
+#define RAMP_PERIOD        100           /* 100 x 10 ns = 1 Msample/s   */
+```
+
+Si quieres, cambia también el comentario de cabecera por el del archivo completo (abajo).
+
+**Cambio 2 — Variables globales y prototipos.** Reemplaza el bloque que va desde
+`static XMcdma Mcdma;` hasta el último prototipo (`print_regs`), incluida la variable `t_last`, por:
+
+```c
+static XMcdma Mcdma;
+static XGpio  Gpio;
+
+static int setup_rx(XMcdma *dma, int ch);
+static int wait_all(XMcdma *dma, int expected);
+static int report_rx(int ch, int expected);
+static int check_data(int ch);
+static u32 ramp_overflow(int ch);
+static u32 pkt_drops(XMcdma *dma, int ch);
+static void print_order(void);
+static void print_regs(XMcdma *dma);
+
+static XTime TDone[NUM_RAMPS + 1];       /* when channel ch got its last packet */
+```
+
+**Cambio 3 — `main` completo.** Reemplaza toda la función `main` por esta:
+
+```c
+int main(void)
+{
+    XMcdma_Config *cfg;
+    XTime t0, t_snap, t_last;
+    u32 ovf[NUM_RAMPS + 1];
+    u32 drops[NUM_RAMPS + 1];
+    u32 us, expected_us;
+    int status;
+    int bad = 0;
+    int ch;
+
+    xil_printf("\r\n=== Iteration 2, stage 2: %d PL ramps -> S2MM ch1..%d (polling) ===\r\n",
+               NUM_RAMPS, NUM_RAMPS);
+
+    /* 1. MCDMA driver (it also resets the MCDMA) */
+    cfg = XMcdma_LookupConfig(XPAR_MCDMA_0_DEVICE_ID);
+    if (cfg == NULL) {
+        xil_printf("ERROR: no config for MCDMA %d\r\n", XPAR_MCDMA_0_DEVICE_ID);
+        return XST_FAILURE;
+    }
+    status = XMcDma_CfgInitialize(&Mcdma, cfg);
+    if (status != XST_SUCCESS) {
+        xil_printf("ERROR: CfgInitialize failed (%d)\r\n", status);
+        return XST_FAILURE;
+    }
+    xil_printf("MCDMA at 0x%08x: MM2S %s, S2MM %s with %d channels\r\n",
+               (u32)cfg->BaseAddress,
+               cfg->HasMM2S ? "yes" : "no", cfg->HasS2MM ? "yes" : "no",
+               cfg->RxNumChannels);
+    if (!cfg->HasS2MM || cfg->RxNumChannels < NUM_RAMPS) {
+        xil_printf("ERROR: this is not the mcdma_ramp hardware\r\n");
+        return XST_FAILURE;
+    }
+
+    /* 2. AXI GPIO: ramps stopped (it is also the reset value) */
+    status = XGpio_Initialize(&Gpio, XPAR_GPIO_0_DEVICE_ID);
+    if (status != XST_SUCCESS) {
+        xil_printf("ERROR: XGpio_Initialize failed (%d)\r\n", status);
+        return XST_FAILURE;
+    }
+    XGpio_DiscreteWrite(&Gpio, GPIO_CTRL, CTRL_WORD(0, RAMP_PERIOD));
+    xil_printf("GPIO at 0x%08x: ctrl 0x%08x, overflow counters 0x%08x\r\n",
+               (u32)XPAR_GPIO_0_BASEADDR,
+               XGpio_DiscreteRead(&Gpio, GPIO_CTRL),
+               XGpio_DiscreteRead(&Gpio, GPIO_STATUS));
+
+    /* 3. RX of the four channels BEFORE the ramps */
+    for (ch = 1; ch <= NUM_RAMPS; ch++) {
+        if (setup_rx(&Mcdma, ch) != XST_SUCCESS) {
+            return XST_FAILURE;
+        }
+    }
+
+    /* 4. Start the four ramps with one write: they start on the same cycle */
+    XTime_GetTime(&t0);
+    XGpio_DiscreteWrite(&Gpio, GPIO_CTRL, CTRL_WORD(RAMP_MASK, RAMP_PERIOD));
+
+    /* 5. Poll the four channels until each one has NUM_PKTS packets */
+    status = wait_all(&Mcdma, NUM_PKTS);
+
+    /* 6. Read the counters and stop the ramps BEFORE printing anything:
+          one UART line takes ~6 ms, and meanwhile the ramps would keep
+          sending packets to channels with no descriptors left */
+    XTime_GetTime(&t_snap);
+    for (ch = 1; ch <= NUM_RAMPS; ch++) {
+        ovf[ch] = ramp_overflow(ch);
+        drops[ch] = pkt_drops(&Mcdma, ch);
+    }
+    XGpio_DiscreteWrite(&Gpio, GPIO_CTRL, CTRL_WORD(0, RAMP_PERIOD));
+    if (status != XST_SUCCESS) {
+        print_regs(&Mcdma);
+        return XST_FAILURE;
+    }
+
+    /* 7. Descriptors of each channel, and in which order they arrived */
+    for (ch = 1; ch <= NUM_RAMPS; ch++) {
+        if (report_rx(ch, NUM_PKTS) != XST_SUCCESS) {
+            bad++;
+        }
+    }
+    print_order();
+
+    /* 8. Times and counters */
+    t_last = t0;
+    for (ch = 1; ch <= NUM_RAMPS; ch++) {
+        xil_printf("ch%d: last packet at %d us, ramp overflow %d, packets dropped %d\r\n",
+                   ch, (int)((TDone[ch] - t0) / (COUNTS_PER_SECOND / 1000000U)),
+                   (int)ovf[ch], (int)drops[ch]);
+        if (TDone[ch] > t_last) {
+            t_last = TDone[ch];
+        }
+    }
+    xil_printf("counters read at %d us, then the ramps were stopped\r\n",
+               (int)((t_snap - t0) / (COUNTS_PER_SECOND / 1000000U)));
+
+    us = (u32)((t_last - t0) / (COUNTS_PER_SECOND / 1000000U));
+    expected_us = (u32)((u64)NUM_PKTS * PKT_WORDS * RAMP_PERIOD / 100U);
+    xil_printf("%d packets (%d KB) in %d us (ramps alone: %d us at %d ns per sample): %d MB/s\r\n",
+               NUM_RAMPS * NUM_PKTS, NUM_RAMPS * TOTAL_BYTES / 1024, us, expected_us,
+               RAMP_PERIOD * 10, us ? (int)(NUM_RAMPS * TOTAL_BYTES / us) : 0);
+
+    print_regs(&Mcdma);
+
+    /* 9. Data of each channel: its own ramp, continuous */
+    for (ch = 1; ch <= NUM_RAMPS; ch++) {
+        if (check_data(ch) != XST_SUCCESS) {
+            bad++;
+        }
+    }
+
+    if (bad) {
+        xil_printf("FAIL: %d checks failed\r\n", bad);
+        return XST_FAILURE;
+    }
+    xil_printf("PASS: %d ramps x %d packets of %d bytes, each in its channel, no sample lost\r\n",
+               NUM_RAMPS, NUM_PKTS, PKT_BYTES);
+    return XST_SUCCESS;
+}
+```
+
+**Cambio 4 — De `wait_rx` a `wait_all`.** Reemplaza el bloque de `wait_rx`, con su comentario y
+sus tres arreglos `RxSts`, `RxSb` y `RxLen`, por este. Los arreglos pasan a tener una fila por
+canal. `wait_all` solo recoge, y la parte que imprimía y revisaba pasa a `report_rx`:
+
+```c
+/* ---------------------------------------------------------------------- */
+/* Poll the four RX channels in turn until each one has 'expected'         */
+/* completed descriptors. Only store status, sideband and arrival order    */
+/* here: printing waits until the end.                                     */
+/* ---------------------------------------------------------------------- */
+static u32 RxSts[NUM_RAMPS + 1][NUM_PKTS];
+static u32 RxSb[NUM_RAMPS + 1][NUM_PKTS];
+static u32 RxLen[NUM_RAMPS + 1][NUM_PKTS];
+static int RxDone[NUM_RAMPS + 1];
+static u8  Order[NUM_RAMPS * NUM_PKTS];  /* channel of each packet, in arrival order */
+static int NumOrder;
+
+static int wait_all(XMcdma *dma, int expected)
+{
+    XMcdma_ChanCtrl *chan;
+    XMcdma_Bd *bd_first;
+    XMcdma_Bd *bd;
+    u32 timeout = POLL_TIMEOUT;
+    int pending = NUM_RAMPS;
+    int got;
+    int ch;
+    int n;
+    int i;
+
+    while (pending > 0) {
+        got = 0;
+        for (ch = 1; ch <= NUM_RAMPS; ch++) {
+            if (RxDone[ch] >= expected) {
+                continue;
+            }
+            chan = XMcdma_GetMcdmaRxChan(dma, ch);
+            n = XMcdma_BdChainFromHW(chan, BDS_PER_CHAN, &bd_first);
+            if (n <= 0) {
+                continue;
+            }
+
+            bd = bd_first;
+            for (i = 0; i < n; i++) {
+                int k = RxDone[ch] + i;
+
+                if (k < expected) {
+                    RxSts[ch][k] = XMcDma_BdGetSts(bd);
+                    RxSb[ch][k]  = XMcDma_GetBdSbandStats(bd);
+                    RxLen[ch][k] = XMcDma_BdGetActualLength(bd, chan->MaxTransferLen);
+                    Order[NumOrder++] = (u8)ch;
+                }
+                bd = (XMcdma_Bd *)XMcdma_BdChainNextBd(chan, bd);
+            }
+
+            if (XMcdma_BdChainFree(chan, n, bd_first) != XST_SUCCESS) {
+                xil_printf("RX ch%d: BdChainFree failed\r\n", ch);
+                return XST_FAILURE;
+            }
+            RxDone[ch] += n;
+            if (RxDone[ch] >= expected) {
+                XTime_GetTime(&TDone[ch]);
+                pending--;
+            }
+            got = 1;
+        }
+
+        if (!got && --timeout == 0) {
+            xil_printf("TIMEOUT:");
+            for (ch = 1; ch <= NUM_RAMPS; ch++) {
+                xil_printf(" ch%d %d/%d", ch, RxDone[ch], expected);
+            }
+            xil_printf("\r\n");
+            return XST_FAILURE;
+        }
+    }
+    return XST_SUCCESS;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Print and check the descriptors of channel ch: one whole packet per     */
+/* descriptor, from ramp ch, numbered 0, 1, 2...                           */
+/* ---------------------------------------------------------------------- */
+static int report_rx(int ch, int expected)
+{
+    int bad = 0;
+    int i;
+
+    for (i = 0; i < expected; i++) {
+        u32 sts = RxSts[ch][i];
+        u32 tid = (RxSb[ch][i] & XMCDMA_BD_SIDEBAND_STS_TID_MASK) >> 24;
+        u32 tdest = (RxSb[ch][i] & XMCDMA_BD_SIDEBAND_STS_TDEST_MASK) >> 16;
+        u32 tuser = RxSb[ch][i] & XMCDMA_BD_SIDEBAND_STS_TUSER_MASK;
+
+        xil_printf("RX ch%d BD %d: %d bytes, status 0x%08x, TID %d TDEST %d TUSER %d\r\n",
+                   ch, i, RxLen[ch][i], sts & XMCDMA_BD_STS_ALL_MASK, tid, tdest, tuser);
+
+        if ((sts & XMCDMA_BD_STS_ALL_ERR_MASK) ||
+            !(sts & XMCDMA_BD_STS_COMPLETE_MASK) ||
+            RxLen[ch][i] != PKT_BYTES ||
+            tid != (u32)ch || tdest != (u32)(ch - 1) || tuser != (u32)i) {
+            bad++;
+        }
+    }
+
+    xil_printf("RX ch%d: %d/%d descriptors completed, %d wrong\r\n",
+               ch, expected, expected, bad);
+    return bad ? XST_FAILURE : XST_SUCCESS;
+}
+
+static void print_order(void)
+{
+    int i;
+
+    xil_printf("arrival order:");
+    for (i = 0; i < NumOrder; i++) {
+        xil_printf(" %d", Order[i]);
+    }
+    xil_printf("\r\n");
+}
+```
+
+**Cambio 5 — `check_data`.** Con cuatro canales, la línea de las primeras palabras dice de qué
+canal son. Cambia ese `xil_printf` por:
+
+```c
+    xil_printf("ch%d first words: 0x%08x 0x%08x 0x%08x ... last 0x%08x\r\n",
+               ch, rx[0], rx[1], rx[2], rx[NUM_PKTS * PKT_WORDS - 1]);
+```
+
+**Cambio 6 — `pkt_drops`.** Debajo de `ramp_overflow`, añade:
+
+```c
+/* Packets the S2MM dropped in channel ch because it had no descriptors */
+static u32 pkt_drops(XMcdma *dma, int ch)
+{
+    UINTPTR rx = dma->Config.BaseAddress + XMCDMA_RX_OFFSET;
+
+    return XMcdma_ReadReg(rx, XMCDMA_PKTDROP_OFFSET + (ch - 1) * XMCDMA_NXTCHAN_OFFSET);
+}
+```
+
+**Cambio 7 — `print_regs`.** Reemplázala por esta versión, que añade los paquetes descartados
+(total y por canal):
+
+```c
+static void print_regs(XMcdma *dma)
+{
+    UINTPTR rx = dma->Config.BaseAddress + XMCDMA_RX_OFFSET;
+    int ch;
+
+    xil_printf("S2MM: CCR 0x%08x CSR 0x%08x CHEN 0x%08x ERR 0x%08x, dropped %d\r\n",
+               XMcdma_ReadReg(rx, XMCDMA_CCR_OFFSET),
+               XMcdma_ReadReg(rx, XMCDMA_CSR_OFFSET),
+               XMcdma_ReadReg(rx, XMCDMA_CHEN_OFFSET),
+               XMcdma_ReadReg(rx, XMCDMA_ERR_OFFSET),
+               (int)XMcdma_ReadReg(rx, XMCDMA_CPKTDROP_OFFSET));
+    for (ch = 1; ch <= 4; ch++) {
+        u32 off = (ch - 1) * XMCDMA_NXTCHAN_OFFSET;
+
+        xil_printf("ch%d: S2MM CR 0x%08x SR 0x%08x, dropped %d\r\n", ch,
+                   XMcdma_ReadReg(rx, XMCDMA_CR_OFFSET + off),
+                   XMcdma_ReadReg(rx, XMCDMA_SR_OFFSET + off),
+                   (int)XMcdma_ReadReg(rx, XMCDMA_PKTDROP_OFFSET + off));
+    }
+}
+```
+
+<details>
+<summary>main.c completo de la etapa 2</summary>
+
+```c
+/*
+ * AXI MCDMA, iteration 2 - Stage 2: the four PL ramps at once (polling)
+ *
+ * axis_ramp (CHANNEL 1..4) -> packet FIFOs -> AXIS switch (routes by TDEST)
+ *   -> MCDMA S2MM ch1..4 -> DDR
+ * Each ramp is a fake ADC: one 32-bit sample every RAMP_PERIOD clock cycles
+ * (10 ns each), packets of PKT_WORDS samples. Word = ch << 28 | sample number,
+ * TUSER = packet number, TID = ch, TDEST = ch - 1.
+ * The PS arms NUM_PKTS receive descriptors in each channel, starts the four
+ * ramps with one GPIO write, polls the four channels and checks that every
+ * channel got its own ramp, complete.
+ */
+
+#include "xparameters.h"
+#include "xmcdma.h"
+#include "xmcdma_hw.h"
+#include "xgpio.h"
+#include "xil_cache.h"
+#include "xil_printf.h"
+#include "xstatus.h"
+#include "xtime_l.h"
+
+/* ---------------------------------------------------------------------- */
+/* Memory map (DDR: 0x0010_0000 .. 0x1FFF_FFFF, program at the start)      */
+/* ---------------------------------------------------------------------- */
+#define RX_BD_SPACE_BASE   0x10010000U   /* RX descriptors (S2MM)       */
+#define RX_BUFFER_BASE     0x12000000U   /* received data               */
+
+#define NUM_RAMPS          4             /* ramps = S2MM channels 1..4  */
+#define RAMP_MASK          ((1U << NUM_RAMPS) - 1)
+#define BDS_PER_CHAN       16            /* descriptors in the chain    */
+#define NUM_PKTS           8             /* packets to receive per ch.  */
+#define PKT_WORDS          512           /* = generic PKT_WORDS in HW   */
+#define PKT_BYTES          (PKT_WORDS * 4)
+#define TOTAL_BYTES        (NUM_PKTS * PKT_BYTES)
+
+#define BD_CHAN_STRIDE     0x1000U
+#define BUF_CHAN_STRIDE    0x100000U
+#define RX_BD_BASE(ch)     (RX_BD_SPACE_BASE + ((ch) - 1) * BD_CHAN_STRIDE)
+#define RX_BUF_BASE(ch)    (RX_BUFFER_BASE + ((ch) - 1) * BUF_CHAN_STRIDE)
+
+#define POLL_TIMEOUT       10000000U
+
+/* ---------------------------------------------------------------------- */
+/* Ramp control through the AXI GPIO (see docs/05_rampas_pl.md)            */
+/*   GPIO channel 1 (out): [3:0] enable per ramp, [31:16] period (cycles)  */
+/*   GPIO channel 2 (in):  overflow counter of ramp n in [8n-1 : 8n-8]     */
+/* ---------------------------------------------------------------------- */
+#define RAMP_PERIOD        100           /* 100 x 10 ns = 1 Msample/s   */
+#define GPIO_CTRL          1
+#define GPIO_STATUS        2
+#define CTRL_WORD(en, per) ((((u32)(per) & 0xFFFFU) << 16) | ((u32)(en) & 0xFU))
+
+static XMcdma Mcdma;
+static XGpio  Gpio;
+
+static int setup_rx(XMcdma *dma, int ch);
+static int wait_all(XMcdma *dma, int expected);
+static int report_rx(int ch, int expected);
+static int check_data(int ch);
+static u32 ramp_overflow(int ch);
+static u32 pkt_drops(XMcdma *dma, int ch);
+static void print_order(void);
+static void print_regs(XMcdma *dma);
+
+static XTime TDone[NUM_RAMPS + 1];       /* when channel ch got its last packet */
+
+int main(void)
+{
+    XMcdma_Config *cfg;
+    XTime t0, t_snap, t_last;
+    u32 ovf[NUM_RAMPS + 1];
+    u32 drops[NUM_RAMPS + 1];
+    u32 us, expected_us;
+    int status;
+    int bad = 0;
+    int ch;
+
+    xil_printf("\r\n=== Iteration 2, stage 2: %d PL ramps -> S2MM ch1..%d (polling) ===\r\n",
+               NUM_RAMPS, NUM_RAMPS);
+
+    /* 1. MCDMA driver (it also resets the MCDMA) */
+    cfg = XMcdma_LookupConfig(XPAR_MCDMA_0_DEVICE_ID);
+    if (cfg == NULL) {
+        xil_printf("ERROR: no config for MCDMA %d\r\n", XPAR_MCDMA_0_DEVICE_ID);
+        return XST_FAILURE;
+    }
+    status = XMcDma_CfgInitialize(&Mcdma, cfg);
+    if (status != XST_SUCCESS) {
+        xil_printf("ERROR: CfgInitialize failed (%d)\r\n", status);
+        return XST_FAILURE;
+    }
+    xil_printf("MCDMA at 0x%08x: MM2S %s, S2MM %s with %d channels\r\n",
+               (u32)cfg->BaseAddress,
+               cfg->HasMM2S ? "yes" : "no", cfg->HasS2MM ? "yes" : "no",
+               cfg->RxNumChannels);
+    if (!cfg->HasS2MM || cfg->RxNumChannels < NUM_RAMPS) {
+        xil_printf("ERROR: this is not the mcdma_ramp hardware\r\n");
+        return XST_FAILURE;
+    }
+
+    /* 2. AXI GPIO: ramps stopped (it is also the reset value) */
+    status = XGpio_Initialize(&Gpio, XPAR_GPIO_0_DEVICE_ID);
+    if (status != XST_SUCCESS) {
+        xil_printf("ERROR: XGpio_Initialize failed (%d)\r\n", status);
+        return XST_FAILURE;
+    }
+    XGpio_DiscreteWrite(&Gpio, GPIO_CTRL, CTRL_WORD(0, RAMP_PERIOD));
+    xil_printf("GPIO at 0x%08x: ctrl 0x%08x, overflow counters 0x%08x\r\n",
+               (u32)XPAR_GPIO_0_BASEADDR,
+               XGpio_DiscreteRead(&Gpio, GPIO_CTRL),
+               XGpio_DiscreteRead(&Gpio, GPIO_STATUS));
+
+    /* 3. RX of the four channels BEFORE the ramps */
+    for (ch = 1; ch <= NUM_RAMPS; ch++) {
+        if (setup_rx(&Mcdma, ch) != XST_SUCCESS) {
+            return XST_FAILURE;
+        }
+    }
+
+    /* 4. Start the four ramps with one write: they start on the same cycle */
+    XTime_GetTime(&t0);
+    XGpio_DiscreteWrite(&Gpio, GPIO_CTRL, CTRL_WORD(RAMP_MASK, RAMP_PERIOD));
+
+    /* 5. Poll the four channels until each one has NUM_PKTS packets */
+    status = wait_all(&Mcdma, NUM_PKTS);
+
+    /* 6. Read the counters and stop the ramps BEFORE printing anything:
+          one UART line takes ~6 ms, and meanwhile the ramps would keep
+          sending packets to channels with no descriptors left */
+    XTime_GetTime(&t_snap);
+    for (ch = 1; ch <= NUM_RAMPS; ch++) {
+        ovf[ch] = ramp_overflow(ch);
+        drops[ch] = pkt_drops(&Mcdma, ch);
+    }
+    XGpio_DiscreteWrite(&Gpio, GPIO_CTRL, CTRL_WORD(0, RAMP_PERIOD));
+    if (status != XST_SUCCESS) {
+        print_regs(&Mcdma);
+        return XST_FAILURE;
+    }
+
+    /* 7. Descriptors of each channel, and in which order they arrived */
+    for (ch = 1; ch <= NUM_RAMPS; ch++) {
+        if (report_rx(ch, NUM_PKTS) != XST_SUCCESS) {
+            bad++;
+        }
+    }
+    print_order();
+
+    /* 8. Times and counters */
+    t_last = t0;
+    for (ch = 1; ch <= NUM_RAMPS; ch++) {
+        xil_printf("ch%d: last packet at %d us, ramp overflow %d, packets dropped %d\r\n",
+                   ch, (int)((TDone[ch] - t0) / (COUNTS_PER_SECOND / 1000000U)),
+                   (int)ovf[ch], (int)drops[ch]);
+        if (TDone[ch] > t_last) {
+            t_last = TDone[ch];
+        }
+    }
+    xil_printf("counters read at %d us, then the ramps were stopped\r\n",
+               (int)((t_snap - t0) / (COUNTS_PER_SECOND / 1000000U)));
+
+    us = (u32)((t_last - t0) / (COUNTS_PER_SECOND / 1000000U));
+    expected_us = (u32)((u64)NUM_PKTS * PKT_WORDS * RAMP_PERIOD / 100U);
+    xil_printf("%d packets (%d KB) in %d us (ramps alone: %d us at %d ns per sample): %d MB/s\r\n",
+               NUM_RAMPS * NUM_PKTS, NUM_RAMPS * TOTAL_BYTES / 1024, us, expected_us,
+               RAMP_PERIOD * 10, us ? (int)(NUM_RAMPS * TOTAL_BYTES / us) : 0);
+
+    print_regs(&Mcdma);
+
+    /* 9. Data of each channel: its own ramp, continuous */
+    for (ch = 1; ch <= NUM_RAMPS; ch++) {
+        if (check_data(ch) != XST_SUCCESS) {
+            bad++;
+        }
+    }
+
+    if (bad) {
+        xil_printf("FAIL: %d checks failed\r\n", bad);
+        return XST_FAILURE;
+    }
+    xil_printf("PASS: %d ramps x %d packets of %d bytes, each in its channel, no sample lost\r\n",
+               NUM_RAMPS, NUM_PKTS, PKT_BYTES);
+    return XST_SUCCESS;
+}
+
+/* ---------------------------------------------------------------------- */
+/* RX (S2MM) channel ch: one descriptor per packet buffer                 */
+/* ---------------------------------------------------------------------- */
+static int setup_rx(XMcdma *dma, int ch)
+{
+    XMcdma_ChanCtrl *chan = XMcdma_GetMcdmaRxChan(dma, ch);
+    UINTPTR buf = RX_BUF_BASE(ch);
+    u32 *rx = (u32 *)RX_BUF_BASE(ch);
+    int status;
+    int i;
+
+    XMcdma_IntrDisable(chan, XMCDMA_IRQ_ALL_MASK);
+
+    status = XMcDma_ChanBdCreate(chan, RX_BD_BASE(ch), BDS_PER_CHAN);
+    if (status != XST_SUCCESS) {
+        xil_printf("RX ch%d ChanBdCreate failed (%d)\r\n", ch, status);
+        return XST_FAILURE;
+    }
+
+    /* Fill with a marker the ramp never produces, and push it to DDR */
+    for (i = 0; i < NUM_PKTS * PKT_WORDS; i++) {
+        rx[i] = 0xDEADBEEFU;
+    }
+    Xil_DCacheFlushRange(RX_BUF_BASE(ch), TOTAL_BYTES);
+
+    for (i = 0; i < NUM_PKTS; i++) {
+        status = XMcDma_ChanSubmit(chan, buf, PKT_BYTES);
+        if (status != XST_SUCCESS) {
+            xil_printf("RX ch%d ChanSubmit failed (%d)\r\n", ch, status);
+            return XST_FAILURE;
+        }
+        buf += PKT_BYTES;
+    }
+
+    status = XMcDma_ChanToHw(chan);
+    if (status != XST_SUCCESS) {
+        xil_printf("RX ch%d ChanToHw failed (%d)\r\n", ch, status);
+        return XST_FAILURE;
+    }
+
+    xil_printf("RX ch%d: BDs at 0x%08x, buffers at 0x%08x, %d armed\r\n",
+               ch, RX_BD_BASE(ch), RX_BUF_BASE(ch), NUM_PKTS);
+    return XST_SUCCESS;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Poll the four RX channels in turn until each one has 'expected'         */
+/* completed descriptors. Only store status, sideband and arrival order    */
+/* here: printing waits until the end.                                     */
+/* ---------------------------------------------------------------------- */
+static u32 RxSts[NUM_RAMPS + 1][NUM_PKTS];
+static u32 RxSb[NUM_RAMPS + 1][NUM_PKTS];
+static u32 RxLen[NUM_RAMPS + 1][NUM_PKTS];
+static int RxDone[NUM_RAMPS + 1];
+static u8  Order[NUM_RAMPS * NUM_PKTS];  /* channel of each packet, in arrival order */
+static int NumOrder;
+
+static int wait_all(XMcdma *dma, int expected)
+{
+    XMcdma_ChanCtrl *chan;
+    XMcdma_Bd *bd_first;
+    XMcdma_Bd *bd;
+    u32 timeout = POLL_TIMEOUT;
+    int pending = NUM_RAMPS;
+    int got;
+    int ch;
+    int n;
+    int i;
+
+    while (pending > 0) {
+        got = 0;
+        for (ch = 1; ch <= NUM_RAMPS; ch++) {
+            if (RxDone[ch] >= expected) {
+                continue;
+            }
+            chan = XMcdma_GetMcdmaRxChan(dma, ch);
+            n = XMcdma_BdChainFromHW(chan, BDS_PER_CHAN, &bd_first);
+            if (n <= 0) {
+                continue;
+            }
+
+            bd = bd_first;
+            for (i = 0; i < n; i++) {
+                int k = RxDone[ch] + i;
+
+                if (k < expected) {
+                    RxSts[ch][k] = XMcDma_BdGetSts(bd);
+                    RxSb[ch][k]  = XMcDma_GetBdSbandStats(bd);
+                    RxLen[ch][k] = XMcDma_BdGetActualLength(bd, chan->MaxTransferLen);
+                    Order[NumOrder++] = (u8)ch;
+                }
+                bd = (XMcdma_Bd *)XMcdma_BdChainNextBd(chan, bd);
+            }
+
+            if (XMcdma_BdChainFree(chan, n, bd_first) != XST_SUCCESS) {
+                xil_printf("RX ch%d: BdChainFree failed\r\n", ch);
+                return XST_FAILURE;
+            }
+            RxDone[ch] += n;
+            if (RxDone[ch] >= expected) {
+                XTime_GetTime(&TDone[ch]);
+                pending--;
+            }
+            got = 1;
+        }
+
+        if (!got && --timeout == 0) {
+            xil_printf("TIMEOUT:");
+            for (ch = 1; ch <= NUM_RAMPS; ch++) {
+                xil_printf(" ch%d %d/%d", ch, RxDone[ch], expected);
+            }
+            xil_printf("\r\n");
+            return XST_FAILURE;
+        }
+    }
+    return XST_SUCCESS;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Print and check the descriptors of channel ch: one whole packet per     */
+/* descriptor, from ramp ch, numbered 0, 1, 2...                           */
+/* ---------------------------------------------------------------------- */
+static int report_rx(int ch, int expected)
+{
+    int bad = 0;
+    int i;
+
+    for (i = 0; i < expected; i++) {
+        u32 sts = RxSts[ch][i];
+        u32 tid = (RxSb[ch][i] & XMCDMA_BD_SIDEBAND_STS_TID_MASK) >> 24;
+        u32 tdest = (RxSb[ch][i] & XMCDMA_BD_SIDEBAND_STS_TDEST_MASK) >> 16;
+        u32 tuser = RxSb[ch][i] & XMCDMA_BD_SIDEBAND_STS_TUSER_MASK;
+
+        xil_printf("RX ch%d BD %d: %d bytes, status 0x%08x, TID %d TDEST %d TUSER %d\r\n",
+                   ch, i, RxLen[ch][i], sts & XMCDMA_BD_STS_ALL_MASK, tid, tdest, tuser);
+
+        if ((sts & XMCDMA_BD_STS_ALL_ERR_MASK) ||
+            !(sts & XMCDMA_BD_STS_COMPLETE_MASK) ||
+            RxLen[ch][i] != PKT_BYTES ||
+            tid != (u32)ch || tdest != (u32)(ch - 1) || tuser != (u32)i) {
+            bad++;
+        }
+    }
+
+    xil_printf("RX ch%d: %d/%d descriptors completed, %d wrong\r\n",
+               ch, expected, expected, bad);
+    return bad ? XST_FAILURE : XST_SUCCESS;
+}
+
+static void print_order(void)
+{
+    int i;
+
+    xil_printf("arrival order:");
+    for (i = 0; i < NumOrder; i++) {
+        xil_printf(" %d", Order[i]);
+    }
+    xil_printf("\r\n");
+}
+
+/* ---------------------------------------------------------------------- */
+/* The ramp must be continuous: word k = channel << 28 | k                 */
+/* ---------------------------------------------------------------------- */
+static int check_data(int ch)
+{
+    u32 *rx = (u32 *)RX_BUF_BASE(ch);
+    u32 expected = 0;
+    int gaps = 0;
+    int lost = 0;
+    int errors = 0;
+    int i;
+
+    /* The DMA wrote DDR behind the CPU's back: discard stale cache lines */
+    Xil_DCacheInvalidateRange(RX_BUF_BASE(ch), TOTAL_BYTES);
+
+    xil_printf("ch%d first words: 0x%08x 0x%08x 0x%08x ... last 0x%08x\r\n",
+               ch, rx[0], rx[1], rx[2], rx[NUM_PKTS * PKT_WORDS - 1]);
+
+    for (i = 0; i < NUM_PKTS * PKT_WORDS; i++) {
+        u32 w = rx[i];
+        u32 sample = w & 0x0FFFFFFFU;
+
+        if ((w >> 28) != (u32)ch) {
+            /* Not a sample of this ramp (e.g. 0xDEADBEEF: never written) */
+            if (errors < 10) {
+                xil_printf("  word %d: 0x%08x is not from ramp %d\r\n", i, w, ch);
+            }
+            errors++;
+            continue;
+        }
+        if (sample != expected) {
+            /* Samples lost before this word: the ramp jumped */
+            if (gaps < 10) {
+                xil_printf("  word %d: sample %d, expected %d (%d lost)\r\n",
+                           i, sample, expected, (int)(sample - expected));
+            }
+            gaps++;
+            lost += (int)(sample - expected);
+        }
+        expected = sample + 1;
+    }
+
+    xil_printf("check_data ch%d: %d words, %d foreign, %d gaps, %d samples lost\r\n",
+               ch, NUM_PKTS * PKT_WORDS, errors, gaps, lost);
+    return (errors == 0 && gaps == 0) ? XST_SUCCESS : XST_FAILURE;
+}
+
+static u32 ramp_overflow(int ch)
+{
+    return (XGpio_DiscreteRead(&Gpio, GPIO_STATUS) >> (8 * (ch - 1))) & 0xFFU;
+}
+
+/* Packets the S2MM dropped in channel ch because it had no descriptors */
+static u32 pkt_drops(XMcdma *dma, int ch)
+{
+    UINTPTR rx = dma->Config.BaseAddress + XMCDMA_RX_OFFSET;
+
+    return XMcdma_ReadReg(rx, XMCDMA_PKTDROP_OFFSET + (ch - 1) * XMCDMA_NXTCHAN_OFFSET);
+}
+
+/* ---------------------------------------------------------------------- */
+/* S2MM common registers and channel registers                            */
+/* ---------------------------------------------------------------------- */
+static void print_regs(XMcdma *dma)
+{
+    UINTPTR rx = dma->Config.BaseAddress + XMCDMA_RX_OFFSET;
+    int ch;
+
+    xil_printf("S2MM: CCR 0x%08x CSR 0x%08x CHEN 0x%08x ERR 0x%08x, dropped %d\r\n",
+               XMcdma_ReadReg(rx, XMCDMA_CCR_OFFSET),
+               XMcdma_ReadReg(rx, XMCDMA_CSR_OFFSET),
+               XMcdma_ReadReg(rx, XMCDMA_CHEN_OFFSET),
+               XMcdma_ReadReg(rx, XMCDMA_ERR_OFFSET),
+               (int)XMcdma_ReadReg(rx, XMCDMA_CPKTDROP_OFFSET));
+    for (ch = 1; ch <= 4; ch++) {
+        u32 off = (ch - 1) * XMCDMA_NXTCHAN_OFFSET;
+
+        xil_printf("ch%d: S2MM CR 0x%08x SR 0x%08x, dropped %d\r\n", ch,
+                   XMcdma_ReadReg(rx, XMCDMA_CR_OFFSET + off),
+                   XMcdma_ReadReg(rx, XMCDMA_SR_OFFSET + off),
+                   (int)XMcdma_ReadReg(rx, XMCDMA_PKTDROP_OFFSET + off));
+    }
+}
+```
+
+</details>
+
+Compilado con el toolchain de Vitis contra el BSP de `mcdma_ramp_platform`, sin warnings con
+`-Wall -Wextra`. Todavía no se ha probado en la placa.
+
+### Salida esperada
+
+Con `RAMP_PERIOD` 100. Los tiempos son aproximados, y el orden en que acaban los canales 2..4
+depende de por dónde empiece el *round-robin* del switch:
+
+```
+=== Iteration 2, stage 2: 4 PL ramps -> S2MM ch1..4 (polling) ===
+MCDMA at 0x43C00000: MM2S no, S2MM yes with 4 channels
+GPIO at 0x41200000: ctrl 0x00640000, overflow counters 0x00000000
+RX ch1: BDs at 0x10010000, buffers at 0x12000000, 8 armed
+RX ch2: BDs at 0x10011000, buffers at 0x12100000, 8 armed
+RX ch3: BDs at 0x10012000, buffers at 0x12200000, 8 armed
+RX ch4: BDs at 0x10013000, buffers at 0x12300000, 8 armed
+RX ch1 BD 0: 2048 bytes, status 0x8C000000, TID 1 TDEST 0 TUSER 0
+...
+RX ch1 BD 7: 2048 bytes, status 0x8C000000, TID 1 TDEST 0 TUSER 7
+RX ch1: 8/8 descriptors completed, 0 wrong
+RX ch2 BD 0: 2048 bytes, status 0x8C000000, TID 2 TDEST 1 TUSER 0
+...
+RX ch4: 8/8 descriptors completed, 0 wrong
+arrival order: 1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4 1 2 3 4
+ch1: last packet at ~4107 us, ramp overflow 0, packets dropped 0
+ch2: last packet at ~4112 us, ramp overflow 0, packets dropped 0
+ch3: last packet at ~4117 us, ramp overflow 0, packets dropped 0
+ch4: last packet at ~4122 us, ramp overflow 0, packets dropped 0
+counters read at ~4122 us, then the ramps were stopped
+32 packets (64 KB) in ~4122 us (ramps alone: 4096 us at 1000 ns per sample): 15 MB/s
+S2MM: CCR 0x00010101 CSR 0x00000002 CHEN 0x0000000F ERR 0x00000000, dropped 4
+ch1: S2MM CR 0x00010101 SR 0x00010131, dropped 1
+ch2: S2MM CR 0x00010101 SR 0x00010131, dropped 1
+ch3: S2MM CR 0x00010101 SR 0x00010131, dropped 1
+ch4: S2MM CR 0x00010101 SR 0x00010131, dropped 1
+ch1 first words: 0x10000000 0x10000001 0x10000002 ... last 0x10000FFF
+check_data ch1: 4096 words, 0 foreign, 0 gaps, 0 samples lost
+ch2 first words: 0x20000000 0x20000001 0x20000002 ... last 0x20000FFF
+...
+check_data ch4: 4096 words, 0 foreign, 0 gaps, 0 samples lost
+PASS: 4 ramps x 8 packets of 2048 bytes, each in its channel, no sample lost
+```
+
+Qué mirar:
+
+- **Cada canal tiene su rampa**: `TID`/`TDEST`/`TUSER` y el nibble alto de los datos. Si los
+  canales 2..4 no llegan (*TIMEOUT* con `ch1 8/8`), el switch está descartando por `TDEST`
+  (*High TDEST* en 0, [guía 5, paso 12](05_rampas_pl.md#paso-12--configurar-el-switch)).
+  Palabras de otro canal en medio de un buffer (`foreign`) indicarían que el switch no arbitra en
+  `TLAST`.
+- **El orden `1 2 3 4`**: las cuatro rampas cierran el paquete *k* en el mismo ciclo, las cuatro
+  FIFO lo sueltan a la vez y el switch los pasa uno detrás de otro. Cada paquete tarda 512 ciclos
+  (~5 µs), así que los canales acaban escalonados ~5 µs.
+- **Descartados: 0 al leer, 1 por canal al final.** Al leer los contadores ninguna rampa había
+  terminado su 9.º paquete. Al quitarles el enable lo terminan (no dejan paquetes a medias), y
+  ese paquete llega a un canal sin descriptores: se descarta. Por eso el SR tiene el bit de
+  `PKTDROP` (`0x10`).
+- **`CHEN 0xF`**: los cuatro canales encendidos por `ChanToHw`.
+
+### Experimento C: bajar el periodo
+
+Las cuatro rampas juntas producen 1600/P MB/s. Con 64 KB en vuelo, este experimento mide **cuánto
+escribe el S2MM de verdad**: la latencia del primer paquete pesa poco. Prueba `RAMP_PERIOD` 4, 3,
+2 y 1, y apunta tiempo, MB/s y pérdidas.
+
+La predicción usa r = palabras por ciclo que el S2MM escribe en total; en la etapa 1, ~0,79
+(~315 MB/s). Mientras todos los canales tienen paquetes esperando, el switch reparte por turnos y
+cada canal drena r/4. La FIFO de un canal (2048 palabras) se llena si la rampa le saca 2048 de
+ventaja antes de terminar sus 4096 palabras, es decir, si **r · P < 2**. Con r ≈ 0,79:
+
+| `RAMP_PERIOD` | Rampas solas | Tiempo esperado | Pérdidas esperadas |
+|---|---|---|---|
+| 4 (400 MB/s) | 164 µs | ~210 µs (lo pone el S2MM) | 0 |
+| 3 (533 MB/s) | 123 µs | ~210 µs | 0 |
+| 2 (800 MB/s) | 82 µs | ~210 µs | sí, en los 4 canales, desde la palabra ~3400 |
+| 1 (1600 MB/s) | 41 µs | ~210 µs | muchas (`overflow` 255), desde la palabra ~2550 |
+
+- Con P ≤ 4 el tiempo es casi el mismo: lo marca el S2MM, no las rampas. 64 KB / tiempo da r.
+  Si sale muy distinto de ~315 MB/s, cuatro canales no se comportan como uno (por ejemplo, por las
+  lecturas de descriptores de cada canal).
+- Con pérdidas, los paquetes siguen enteros y en su canal (`TUSER` 0..7): solo faltan muestras
+  dentro, como en un ADC real.
+- La frontera entre "sin pérdidas" y "con pérdidas" (r · P = 2) solo vale para ráfagas de 8
+  paquetes. En streaming continuo (etapa 3) la condición es más dura: 1600/P < 315 MB/s, es decir,
+  **P ≥ 6**.
+
 ## Checklist
 
 - [x] `./xsct.sh platform.tcl ramp` y `./xsct.sh app.tcl ramp` crean `mcdma_ramp_platform` y `ramp_app`.
@@ -561,3 +1434,5 @@ con **P ≥ 6** debería caber todo.
 - [x] Experimento B: 90 paquetes descartados en 50 344 µs (98 hechos − 8 con descriptor), overflow 0;
       repetido en la PYNQ-Z1 con el mismo resultado.
 - [x] Experimento A (periodo 1): 52 µs, 0 muestras perdidas, stream a 0,996 palabras/ciclo.
+- [ ] Etapa 2: 4 × 8/8, cada canal con su `TID`/`TDEST`/`TUSER` y datos continuos, `CHEN 0xF`.
+- [ ] Experimento C: tiempo y pérdidas con `RAMP_PERIOD` 4, 3, 2, 1 → r del S2MM con 4 canales.
