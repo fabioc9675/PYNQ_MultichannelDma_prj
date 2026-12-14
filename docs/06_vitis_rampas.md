@@ -643,6 +643,51 @@ las pérdidas.
 Si nada cambia, la sospecha siguiente es el propio S2MM: ráfagas de 16 × 32 bits (64 B) y cuántas
 escrituras deja pendientes a la vez; eso se ve en su configuración y en el HDL del IP.
 
+#### Resultado en la placa (`mcdma_ramp-v0.0.1-4E5897B`, periodo 1)
+
+```
+GPIO at 0x41200000: ctrl 0x00010000, overflow counters 0x00000000
+RX ch1: 8/8 descriptors completed, 0 wrong              (TUSER 0..7, status 0x8C000000)
+after 50343 us: ramp 1 overflow 255, packets dropped by S2MM: ch1 4908, total 4908
+8 packets in 88 us (ramp alone: 40 us at 10 ns per sample)
+first words: 0x10000000 0x10000001 0x10000002 ... last 0x100011FD
+  word 3586: sample 3587, expected 3586 (1 lost)
+  word 3587: sample 3589, expected 3588 (1 lost)
+  ...                                                   (una sí, una no, hasta el final)
+check_data ch1: 4096 words, 0 foreign, 510 gaps, 510 samples lost
+```
+
+**Ni lo uno ni lo otro: 88 µs.** Pero la forma de las pérdidas cambió, y eso dice más que el tiempo:
+
+| | A (crossbar compartido) | A' (HP0 separado) |
+|---|---|---|
+| Tiempo de 8 × 2 KB | 98 µs | 88 µs |
+| Primera pérdida | palabra 3953 | palabra 3586 |
+| Patrón | **16 pasan, ~19 se pierden** (a ráfagas) | **una pasa, una se pierde** (parejo) |
+| Ritmo sostenido de salida de la FIFO | ~0,46 palabras/ciclo (~183 MB/s) | **0,50 exacto (200 MB/s)** |
+| Muestras perdidas | 188 | 510 (`0x11FD` = 4095 + 510) |
+
+- **Antes**, el límite estaba del lado de la memoria: el S2MM aceptaba una ráfaga de 16 palabras
+  y esperaba ~35 ciclos. Por eso las pérdidas iban a bloques.
+- **Ahora** el límite es **exactamente 1 palabra cada 2 ciclos**, sin ráfagas. Ese ritmo parejo
+  no tiene forma de memoria (la DDR escribe a ráfagas): viene de algún bloque del stream.
+- **La prueba está en el contador de descartes.** Cuando se acaban los descriptores, el S2MM ya no
+  escribe en la DDR: solo tira paquetes. Si el stream fuera a 1 palabra/ciclo, en 50 343 µs habrían
+  pasado 9833 paquetes de 512 palabras; a 0,5, **4916**. Menos los 8 recibidos: **4908**, justo lo
+  que marca el contador. Sin tocar la memoria, el stream sigue a medio ritmo.
+- **Conclusión:** separar HP0 sí quitó el límite de memoria que se veía en A (las ráfagas
+  16/19), pero debajo había otro, de **0,5 palabras/ciclo en el stream**, que ahora manda. La
+  hipótesis "el crossbar explica 180 frente a 306 MB/s" queda **descartada como explicación
+  principal**: con el crossbar fuera solo subimos a 200 MB/s.
+- **¿Dónde está el ½?** No en la rampa: las primeras ~3586 palabras entraron a la FIFO a 1 por
+  ciclo, sin pérdidas. Tampoco parece ser el S2MM en sí: en la iteración 1 aceptaba ~0,77
+  palabras/ciclo desde una FIFO normal, sin switch. Lo nuevo en el camino es la **FIFO en modo
+  paquete** y el **AXI4-Stream Switch**. El siguiente paso es simularlos (rampa → FIFO → switch →
+  sumidero siempre listo) y medir su ritmo de salida.
+- Dato aparte, del IP generado: el crossbar de `axi_mem_intercon` (64 bits, SAMD) acepta solo
+  **2 escrituras pendientes** por esclavo (`S00/S01_WRITE_ACCEPTANCE = 2`). Si después del stream
+  el límite pasa a la memoria, es lo primero que hay que mirar.
+
 ## Checklist
 
 - [x] `./xsct.sh platform.tcl ramp` y `./xsct.sh app.tcl ramp` crean `mcdma_ramp_platform` y `ramp_app`.
@@ -651,4 +696,6 @@ escrituras deja pendientes a la vez; eso se ve en su configuración y en el HDL 
 - [x] Experimento B: 90 paquetes descartados en 50 344 µs (98 hechos − 8 con descriptor), overflow 0;
       repetido en la Z1 (50 343 µs, 90).
 - [x] Experimento A (periodo 1): 98 µs, 188 muestras perdidas desde la palabra 3953, S2MM a ~180 MB/s.
-- [ ] Experimento A' (periodo 1, HP0 con interconnect propio): tiempo y pérdidas comparados con A.
+- [x] Experimento A' (periodo 1, HP0 con interconnect propio): 88 µs, 510 pérdidas una sí / una no
+      desde la palabra 3586, 4908 paquetes descartados → el stream va a 0,5 palabras/ciclo exactas.
+- [ ] Encontrar el ½ del stream (simular FIFO en modo paquete + switch).

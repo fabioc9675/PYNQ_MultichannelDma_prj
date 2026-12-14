@@ -192,7 +192,15 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           de él, no descartarlo: si queda más viejo que el `.bd`, el build lo regenera y sale `-dirty`
           (causa del `-dirty` del primer build). Lanzar `hog.sh` desde Git Bash, no PowerShell (ventana
           aparte que se cierra); un `-recreate` paralelo borró `impl_1` y un run quedó colgado en el
-          hook post-bitstream (describe fuera del build tarda 1,6 s; no reproducido). Falta: exp. A'.
+          hook post-bitstream (describe fuera del build tarda 1,6 s; no reproducido).
+    - [x] Exp. A' (HP0 separado, periodo 1): **88 µs** (A: 98), pérdidas **una sí / una no** desde la
+          palabra 3586 (A: ráfagas 16/19 desde 3953), 510 perdidas, **4908 paquetes descartados** en
+          50 343 µs = 50 343·100/512·0,5 − 8: incluso solo descartando (sin escribir en DDR) el stream
+          va a **0,5 palabras/ciclo exactas**. El crossbar no explicaba el 180 vs 306 MB/s: quitarlo
+          eliminó el límite a ráfagas de memoria y destapó un límite de ½ en el stream. Sospechosos:
+          FIFO en modo paquete o AXIS switch (lo nuevo frente a la iteración 1, donde el S2MM aceptaba
+          ~0,77). Siguiente: simular rampa → FIFO paquete → switch → sumidero. Dato: el xbar de
+          `axi_mem_intercon` tiene `S0x_WRITE_ACCEPTANCE = 2`.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
