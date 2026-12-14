@@ -9,7 +9,7 @@ programa completo que creas en `Vitis/ramp_app/src/main.c`; las siguientes son c
 |---|---|---|
 | 1 | Una rampa (canal 1) por polling: control por GPIO, continuidad, sideband, paquetes descartados, caudal | ✅ verificada en la placa |
 | 2 | Las 4 rampas a la vez: el switch reparte por `TDEST`, cada una en su canal; caudal real del S2MM | ✅ verificada en la placa |
-| 3 | Streaming continuo: anillo de descriptores re-armado en la interrupción; caudal máximo sin overflow | ✅ verificada en la placa (faltan los exp. D y E) |
+| 3 | Streaming continuo: anillo de descriptores re-armado en la interrupción; caudal máximo sin overflow | ✅ verificada en la placa (falta el exp. E) |
 
 Diferencia de fondo con la iteración 1: allí el PS decidía **cuándo** salían los datos (al
 arrancar el MM2S). Aquí los datos nacen solos en el PL a su ritmo, y el PS solo puede tener
@@ -2396,6 +2396,34 @@ Con P = 4 el tiempo ya no lo ponen las rampas: 16 MB / 336 MB/s ≈ 49 ms. Las p
 ancho de banda (`overflow`) y las de descriptores (`dropped`) son cosas distintas, y aquí se ven
 separadas.
 
+#### Resultado en la placa
+
+| `RAMP_PERIOD` | Las 4 rampas | Tiempo (rampas solas) | MB/s | Paquetes descartados | Muestras perdidas por canal | CPU en *handlers* |
+|---|---|---|---|---|---|---|
+| 8 | 200 MB/s | 82 000 µs (81 920) | 199 | 0 | 0 | 20,6 % |
+| 6 | 267 MB/s | 61 519 µs (61 440) | 266 | 0 | 0 | 27,7 % |
+| 5 | 320 MB/s | 51 280 µs (51 200) | 319 | 0 | 0 | 33,5 % |
+| 4 | 400 MB/s | 46 175 µs (40 960) | **354** | **0** | **126 500–127 000** (`overflow` 255) | 36,9 % |
+
+- **P = 6 y P = 5 pasan**, con el tiempo de las rampas más ~80 µs. P = 5 (320 MB/s), que daba por
+  "al límite", entra con holgura.
+- **P = 4 falla como se predijo, pero el S2MM rinde más**: **354 MB/s sostenidos** (0,885
+  palabras/ciclo), no los ~336 del experimento C. Aquel número incluía el arranque; este es el
+  ritmo en régimen, y coincide con lo que se vio dentro de un turno en C: ráfagas de 16 palabras
+  cada ~18 ciclos.
+- **Las cuentas cierran.** Cada rampa produjo 46 175 µs × 25 Mmuestras/s ≈ 1 154 000 muestras:
+  1 024 000 recibidas + ~126 600 perdidas. Eso es un **11 %** perdido, justo 1 − 354/400.
+- **Pérdidas por ancho de banda, no por descriptores**: 0 paquetes descartados y `TUSER` sin saltos
+  en los cuatro canales. Las muestras se pierden dentro de los paquetes (la FIFO de la rampa se
+  llena), y los paquetes llegan todos.
+- **La CPU cuesta lo mismo en tiempo y más en porcentaje.** Los *handlers* suman ~17 ms en las cuatro
+  corridas (8000 paquetes, ~2,1 µs cada uno). Al acortarse la corrida, el porcentaje sube del 20 %
+  al 37 %. El coste es por paquete, no por byte: paquetes más grandes o más *coalescing* lo bajan
+  (experimento E).
+
+**Conclusión de la iteración 2 en Vitis:** con este hardware, el S2MM escribe en continuo a ~354
+MB/s con 4 canales. Con P ≥ 5 (≤ 320 MB/s) las cuatro rampas caben sin perder nada.
+
 ### Experimento E: el coste de las interrupciones
 
 Con `RAMP_PERIOD` 8:
@@ -2426,5 +2454,6 @@ el PS atiende la interrupción, es decir, **`RING_BDS` > `COALESCE`** con margen
       S2MM con 4 canales a ~336 MB/s (r ≈ 0,84); `overflow` también cuenta paquetes descartados.
 - [x] Etapa 3: 4 × 2000 paquetes con P = 8, 0 descartados, 0 muestras perdidas, 199 MB/s,
       CPU en los handlers 20,6 % (~2,1 µs por paquete).
-- [ ] Experimento D: P = 6, 5, 4 en continuo.
+- [x] Experimento D: P = 6 y 5 PASS; P = 4 → 354 MB/s sostenidos, 11 % de muestras perdidas dentro
+      de los paquetes, 0 paquetes descartados; CPU ~2,1 µs por paquete.
 - [ ] Experimento E: `COALESCE` 1 (coste de CPU) y `RING_BDS` = `COALESCE` (paquetes descartados).

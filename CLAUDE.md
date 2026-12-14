@@ -239,7 +239,11 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           199 MB/s, 250 IRQs/canal (ch3 recogió 2001), **CPU 20,6 %** (~17 µs/IRQ, ~2,1 µs/paquete;
           predije ~15 %). CR 0xFF0801A1 (`[15:8]` = 1, umbral de packet drop S2MM, olvidado en la
           predicción), SR 0x00060140 (coalescing pendiente 6), CSR 0 (no idle: anillo armado).
-          Faltan exp. D y E.
+    - [x] Exp. D (continuo): P = 6 → 61 519 µs, P = 5 → 51 280 µs, ambos PASS. P = 4 → FAIL
+          previsto: **S2MM sostenido 354 MB/s** (0,885 palabras/ciclo; el 336 del exp. C incluía el
+          arranque), 11 % de muestras perdidas dentro de los paquetes (= 1 − 354/400), 0 descartados.
+          Handlers ~17 ms en todas (~2,1 µs/paquete): 20,6 → 36,9 % al acortarse la corrida.
+          Conclusión: 4 rampas caben sin pérdidas con P ≥ 5. Falta exp. E.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
