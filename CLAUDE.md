@@ -251,6 +251,13 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           (HDL: `ch_pkt_rst(I) <= axi2ip_rdce(S2MM_CH1_LOW_INDEX+16*I+6)`); el total 0x14 no. El
           código de la etapa 3 lo leía dos veces: corregido en la guía (`drops[]`, una lectura).
           **Etapas Vitis de la iteración 2 cerradas.**
+  - [ ] PYNQ (`docs/07_pynq_rampas.md`, notebook `PYNQ/mcdma_ramp.ipynb`; `./PYNQ/get_overlay.sh ramp`
+        → `Products/pynq/mcdma_ramp.bit/.hwh`): capturas, no streaming (sin IRQ y ~250 µs por
+        `invalidate()`): `capture(chans, num_pkts, period)` arma N BDs por canal (TAILDESC = último),
+        arranca las rampas con una escritura del GPIO, polling, para y revisa; `plot_ramps` dibuja
+        valor y `valor − índice` (pérdidas acumuladas). Reset por el CCR S2MM (0x500: no hay MM2S).
+        Etapas: registros → 1 rampa P=100 ×8 → 4 rampas P=8 ×64 → P=4 (pérdidas, escalera).
+        Probado contra un modelo simulado (venv en el scratchpad); falta la placa.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
