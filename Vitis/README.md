@@ -8,10 +8,10 @@ Hay dos aplicaciones, una por iteración. Los tres scripts aceptan un argumento:
 | | Iteración 1 (loopback) | Iteración 2 (rampas en el PL) |
 |---|---|---|
 | XSA | `Products/mcdma_bd_wrapper.xsa` | `Products/mcdma_ramp_bd_wrapper.xsa` |
-| Plataforma | `xsct.bat platform.tcl` → `mcdma_platform/` | `xsct.bat platform.tcl ramp` → `mcdma_ramp_platform/` |
-| Aplicación | `xsct.bat app.tcl` → `mcdma_app/` | `xsct.bat app.tcl ramp` → `ramp_app/` |
+| Plataforma | `./xsct.sh platform.tcl` → `mcdma_platform/` | `./xsct.sh platform.tcl ramp` → `mcdma_ramp_platform/` |
+| Aplicación | `./xsct.sh app.tcl` → `mcdma_app/` | `./xsct.sh app.tcl ramp` → `ramp_app/` |
 | Compilar | `app build -name mcdma_app` | `app build -name ramp_app` |
-| Ejecutar | `xsct.bat run.tcl` | `xsct.bat run.tcl ramp` |
+| Ejecutar | `./xsct.sh run.tcl` | `./xsct.sh run.tcl ramp` |
 | Guía | [docs/03](../docs/03_vitis_baremetal.md) | [docs/06](../docs/06_vitis_rampas.md) |
 
 Lo que sigue explica la iteración 1; para la 2 cambia los nombres según la tabla.
@@ -27,22 +27,37 @@ Lo que sigue explica la iteración 1; para la 2 cambia los nombres según la tab
 ## Crear plataforma y aplicación (Git Bash)
 
 ```bash
-export PATH="/c/Xilinx/Vitis/2022.2/bin:$PATH"   # solo para esta terminal
-cd /c/GitHub/PYNQ_MultichannelDma_prj/Vitis
-xsct.bat platform.tcl     # crea mcdma_platform/ (standalone, ps7_cortexa9_0)
-xsct.bat app.tcl          # crea mcdma_app (1a vez) o la importa (clon nuevo)
+cd /c/GitHub/PYNQ_MultichannelDma_prj/Vitis   # o /d/GitHub/... según el PC
+./xsct.sh platform.tcl     # crea mcdma_platform/ (standalone, ps7_cortexa9_0)
+./xsct.sh app.tcl          # crea mcdma_app (1a vez) o la importa (clon nuevo)
 ```
 
-> En Git Bash usa siempre **`xsct.bat`**: `xsct` (sin `.bat`) es el script de Linux y falla
+`xsct.sh` no necesita ningún `export PATH`: busca Vitis 2022.2 en `/c/Xilinx` o `/d/Xilinx`
+(o en `XILINX_ROOT=/e/Xilinx ./xsct.sh ...`), entra en esta carpeta y lanza `xsct.bat` con un
+PATH corto **solo para ese proceso**; tu terminal conserva su PATH.
+
+> Por dentro usa **`xsct.bat`**: `xsct` (sin `.bat`) es el script de Linux y en Git Bash falla
 > con `xlsclients is not available`. En Vitis 2022.2 tampoco existe la opción `-nodisp`.
 
+### Por qué `xsct.sh`
+
+`xsct.bat` arranca un servidor Eclipse sin ventana. Antes de compilar, ese servidor ejecuta
+`gnuwin\bin\which.exe sdscc` y solo lee su salida estándar. Como `sdscc` no existe, `which`
+escribe en stderr `no sdscc in (<PATH entero>)`; si el mensaje no cabe en el buffer del pipe
+(~4 KB), `which` se bloquea escribiendo y Eclipse esperando: `app build` no termina nunca y
+quedan vivos un `eclipse.exe` y un `which.exe`. Vitis añade ~1,7 KB propios al PATH, así que
+basta un PATH de Windows de ~2,3 KB para colgarlo. Síntomas: el `IDE.log` se queda en
+"Platform repository initialization has completed" sin llegar a "Checking for BSP changes", y
+`export/<plataforma>/hw` solo tiene el `.xsa` (el `.bit` y `ps7_init.tcl` se copian al compilar).
+El "Connection reset" del `IDE.log` al terminar es normal: sale cada vez que xsct cierra.
+
 Cada vez que cambie el hardware (nuevo XSA), borra `mcdma_platform/` y vuelve a correr
-`xsct.bat platform.tcl`.
+`./xsct.sh platform.tcl`.
 
 ## Compilar
 
 ```bash
-xsct.bat -eval "setws .; app build -name mcdma_app"
+./xsct.sh -eval "setws .; app build -name mcdma_app"
 ```
 
 O desde la GUI: *Vitis → File → Open Workspace →* esta carpeta `Vitis/`.
@@ -54,7 +69,7 @@ O desde la GUI: *Vitis → File → Open Workspace →* esta carpeta `Vitis/`.
 3. Desde esta carpeta, en Git Bash:
 
    ```bash
-   xsct.bat run.tcl
+   ./xsct.sh run.tcl
    ```
 
    `run.tcl` hace lo mismo que *Run As → Launch Hardware* de la GUI: resetea el sistema,
@@ -63,6 +78,7 @@ O desde la GUI: *Vitis → File → Open Workspace →* esta carpeta `Vitis/`.
 ## Estructura
 
 ```
+xsct.sh              Lanza xsct.bat con PATH corto (úsalo para todo)
 platform.tcl         Regenera la plataforma desde el XSA
 app.tcl              Crea / importa la aplicación
 mcdma_app/src/       Tu código (main.c, ...)

@@ -24,11 +24,14 @@ no da abasto, es decir, si el stream se frena por falta de ancho de banda hacia 
 iteración 1 (`mcdma`); con **`ramp`** usan el XSA de las rampas. En **Git Bash**:
 
 ```bash
-cd /c/GitHub/PYNQ_MultichannelDma_prj/Vitis
-export PATH="/c/Xilinx/Vitis/2022.2/bin:$PATH"   # solo para esta terminal
-xsct.bat platform.tcl ramp   # crea mcdma_ramp_platform/ desde Products/mcdma_ramp_bd_wrapper.xsa
-xsct.bat app.tcl ramp        # crea ramp_app (Empty Application en C)
+cd /c/GitHub/PYNQ_MultichannelDma_prj/Vitis   # o /d/GitHub/... según el PC
+./xsct.sh platform.tcl ramp   # crea mcdma_ramp_platform/ desde Products/mcdma_ramp_bd_wrapper.xsa
+./xsct.sh app.tcl ramp        # crea ramp_app (Empty Application en C)
 ```
+
+`xsct.sh` busca Vitis 2022.2 en `C:\Xilinx` o `D:\Xilinx` y lanza `xsct.bat` con un PATH corto
+solo para ese proceso. Usa siempre el wrapper: con un PATH de Windows largo, `app build` se
+cuelga para siempre (ver [Vitis/README.md](../Vitis/README.md#por-qué-xsctsh)).
 
 Ya probé estos tres pasos en una copia aislada del workspace (y la compilación del código de la
 etapa 1). `app.tcl` crea `ramp_app/src/` con `lscript.ld` y sin `main.c`: ese archivo lo creas tú.
@@ -47,8 +50,8 @@ Datos de tu hardware (`xparameters.h` del BSP generado con tu XSA `mcdma_ramp-v0
 Ejecutar (placa en JTAG, terminal serie a 115200 abierto), en **Git Bash** desde `Vitis/`:
 
 ```bash
-xsct.bat -eval "setws .; app build -name ramp_app"
-xsct.bat run.tcl ramp
+./xsct.sh -eval "setws .; app build -name ramp_app"
+./xsct.sh run.tcl ramp
 ```
 
 ## 6.1 Etapa 1: una rampa, por polling
@@ -563,14 +566,35 @@ descriptores por la UART. A un paquete cada 512 µs son ~115 paquetes, y solo 8 
 descriptor: **~107 descartados**, y aun así **`overflow 0`**: la rampa nunca notó nada, porque el
 S2MM siguió aceptando el stream (y tirándolo).
 
+#### Salida en la placa
+
+```
+RX ch1: 8/8 descriptors completed, 0 wrong
+after 50344 us: ramp 1 overflow 0, packets dropped by S2MM: ch1 90, total 90
+8 packets in 4107 us (ramp alone: 4096 us at 1000 ns per sample)
+S2MM: CCR 0x00010101 CSR 0x00000002 CHEN 0x00000001 ERR 0x00000000
+ch1: S2MM CR 0x00010101 SR 0x00010131
+check_data ch1: 4096 words, 0 foreign, 0 gaps, 0 samples lost
+PASS: 8 packets of 2048 bytes from ramp 1, no sample lost
+```
+
+- **La cuenta cierra exacta.** En 50 344 µs la rampa terminó ⌊50 344 / 512⌋ = **98 paquetes**
+  (el 99 iba por la mitad y aún no cuenta): 8 con descriptor + **90 descartados**. La predicción
+  decía ~60 ms y ~107; el tiempo hasta la línea fue menor, pero la relación es la esperada.
+- **Total = ch1**: el contador común (`0x14`) es la suma de los de canal y solo el 1 recibió stream.
+- **`overflow 0`** con 90 paquetes tirados: la rampa no se entera. El S2MM descarta el paquete
+  entero a la velocidad del stream (no frena `TREADY`), por eso los 8 primeros siguen intactos
+  (0 gaps) y el SR conserva el bit 4 (PKTDROP) igual que en la etapa 1.
+
 Esto cambia la etapa 3: si el PS no re-arma descriptores a tiempo, lo que se pierde son
 **paquetes enteros** (contador de *packet drop*), no muestras sueltas. El `overflow` de la rampa
-solo mide si el ancho de banda hacia la DDR alcanza.
+solo mide si el ancho de banda hacia la DDR alcanza. Y como `TUSER` lleva el número de paquete,
+un salto en `TUSER` entre dos descriptores dice **cuántos** paquetes se perdieron y **cuáles**.
 
 ## Checklist
 
-- [x] `xsct.bat platform.tcl ramp` y `xsct.bat app.tcl ramp` crean `mcdma_ramp_platform` y `ramp_app`.
+- [x] `./xsct.sh platform.tcl ramp` y `./xsct.sh app.tcl ramp` crean `mcdma_ramp_platform` y `ramp_app`.
 - [x] Etapa 1: 8/8 descriptores, `status 0x8C000000`, `TID 1 TDEST 0`, `TUSER 0..7`.
 - [x] Etapa 1: 4096 palabras continuas, 0 gaps, overflow 0, 4107 µs (rampa sola 4096 µs).
-- [ ] Experimento B: paquetes descartados por el S2MM contados.
+- [x] Experimento B: 90 paquetes descartados en 50 344 µs (98 hechos − 8 con descriptor), overflow 0.
 - [x] Experimento A (periodo 1): 98 µs, 188 muestras perdidas desde la palabra 3953, S2MM a ~180 MB/s.

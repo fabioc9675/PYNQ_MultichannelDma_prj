@@ -120,7 +120,18 @@ int main(void)
 
     /* 6. Overflow now, then stop the ramp (it finishes the packet in
           progress; with no descriptors left it stays in the FIFO) */
-    xil_printf("ramp %d overflow counter: %d\r\n", RAMP_CH, (int)ramp_overflow(RAMP_CH));
+    {
+        UINTPTR rxb = Mcdma.Config.BaseAddress + XMCDMA_RX_OFFSET;
+        XTime now;
+
+        XTime_GetTime(&now);
+        xil_printf("after %d us: ramp %d overflow %d, packets dropped by S2MM: ch%d %d, total %d\r\n",
+                   (int)((now - t0) / (COUNTS_PER_SECOND / 1000000U)),
+                   RAMP_CH, (int)ramp_overflow(RAMP_CH), RAMP_CH,
+                   (int)XMcdma_ReadReg(rxb, XMCDMA_PKTDROP_OFFSET +
+                                            (RAMP_CH - 1) * XMCDMA_NXTCHAN_OFFSET),
+                   (int)XMcdma_ReadReg(rxb, XMCDMA_CPKTDROP_OFFSET));
+    }
     XGpio_DiscreteWrite(&Gpio, GPIO_CTRL, CTRL_WORD(0, RAMP_PERIOD));
     if (status != XST_SUCCESS)
     {

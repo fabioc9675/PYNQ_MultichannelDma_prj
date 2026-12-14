@@ -50,9 +50,14 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
 - Hog: commit antes del WORKFLOW (si no, versión 0); cierra la GUI antes de `-recreate`;
   **nunca** `source Hog/Tcl/launch.tcl` desde la GUI (llama a `exit`). Las listas `.src` y
   `hog.conf` se regeneran con los botones de Hog en la GUI.
-- Vitis classic 2022.2 por XSCT desde `Vitis/`: en Git Bash usar **`xsct.bat`** (no `xsct`; no
-  existe `-nodisp`). `platform.tcl` → `app.tcl` → compilar con
-  `xsct.bat -eval "setws .; app build -name mcdma_app"` → `xsct.bat run.tcl` (JTAG, UART 115200).
+- Vitis classic 2022.2 por XSCT con el wrapper **`Vitis/xsct.sh`** (busca Vitis en `/c/Xilinx` o
+  `/d/Xilinx`, o `XILINX_ROOT`; lanza `xsct.bat`, nunca `xsct`, con PATH corto solo para ese
+  proceso; no existe `-nodisp`). `./xsct.sh platform.tcl` → `./xsct.sh app.tcl` → compilar con
+  `./xsct.sh -eval "setws .; app build -name mcdma_app"` → `./xsct.sh run.tcl` (JTAG, UART 115200).
+  **Sin el wrapper `app build` se cuelga** si el PATH de Windows es largo: el servidor Eclipse corre
+  `which sdscc`, no lee su stderr (`no sdscc in (<PATH>)`) y, si pasa de ~4 KB de pipe, se
+  bloquean los dos (queda un `eclipse.exe` + `which.exe`). Vitis añade ~1,7 KB al PATH. Diagnóstico
+  hecho en el PC de casa (Vitis en `D:\Xilinx`) con `jcmd Thread.print`; ver `Vitis/README.md`.
 - PYNQ: `./PYNQ/get_overlay.sh` extrae `mcdma.bit` + `mcdma.hwh` del XSA a `Products/pynq/`;
   se copian a `~/jupyter_notebooks/mcdma/` en la placa (usuario `xilinx`). La placa tiene
   PYNQ 3.x.
@@ -152,7 +157,11 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           4107 µs (rampa sola 4096). **SR ch1 0x00010131: bit 4 = PKTDROP**: un paquete para un
           canal sin descriptores (idle), deshabilitado o con RS=0 **se descarta y se cuenta**
           (HDL `axi_mcdma_s2mm_tdest`; contadores S2MM 0x14 total y 0x58+(n−1)·0x40 por canal);
-          no frena el stream, así que la rampa no ve overflow. Exp. B (contar drops) pendiente.
+          no frena el stream, así que la rampa no ve overflow.
+    - [x] Exp. B verificado: tras 50 344 µs, `PKTDROP` ch1 = `CPKTDROP` = **90** = 98 paquetes hechos
+          − 8 con descriptor (cuenta exacta), overflow 0, los 8 recibidos intactos. En la etapa 3, si
+          el PS no re-arma a tiempo se pierden paquetes enteros: verlos con el contador y con saltos
+          de `TUSER`; el overflow de la rampa solo mide ancho de banda.
     - [x] Exp. A (periodo 1, 400 MB/s): 98 µs para 16 KB, pierde 188 muestras desde la palabra
           3953, patrón 16 pasan / ~19 se pierden → S2MM a ~180 MB/s (una ráfaga de 64 B cada
           ~350 ns). En la iteración 1 el S2MM hacía ~306 MB/s con HP0 por `axi_mem_intercon`
