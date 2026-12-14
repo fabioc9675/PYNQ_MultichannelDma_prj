@@ -38,7 +38,7 @@ scp Products/pynq/mcdma_ramp.bit Products/pynq/mcdma_ramp.hwh xilinx@pynq:~/jupy
 
 En Jupyter (`http://pynq:9090`), entra a `mcdma` y crea un notebook nuevo de Python 3:
 **`mcdma_ramp.ipynb`**. Cada bloque de código es una celda. Para versionarlo, descárgalo
-(*File → Download*) a `PYNQ/mcdma_ramp.ipynb`.
+(*File → Download*) a `Products/pynq/mcdma_ramp.ipynb`, junto al overlay.
 
 > **Sobre las salidas esperadas.** Las celdas se probaron en el PC contra un **modelo simulado**
 > del MCDMA, del GPIO y de las rampas. El modelo comprueba la lógica: direcciones, descriptores,
@@ -150,7 +150,7 @@ print(f"GPIO ctrl 0x{gpio.read(GPIO_DATA):08X}")
 show_regs()
 ```
 
-Salida esperada:
+Salida en la placa, idéntica a la predicha:
 
 ```
 GPIO ctrl 0x00640000
@@ -305,29 +305,31 @@ def capture(chans, num_pkts, period, verbose=False, timeout=2.0):
 r = capture((1,), 8, 100, verbose=True)
 ```
 
-Salida esperada:
+Salida en la placa:
 
 ```
 1 ramp(s), period 100 (1000 ns per sample), 8 packets of 2048 bytes each: ramps alone 4096 us
-ch1: 8/8 packets in   4400 us, bad 0, TUSER wrong 0, wrong channel 0, first sample 0, samples lost 0, ramp overflow 0, dropped after the last BD 1
+ch1: 8/8 packets in  22445 us, bad 0, TUSER wrong 0, wrong channel 0, first sample 0, samples lost 0, ramp overflow 0, dropped after the last BD 36
   BD 0: STATUS 0x8C000800 2048 bytes | TID 1 TDEST 0 TUSER 0 | 0x10000000 .. 0x100001FF
   BD 1: STATUS 0x8C000800 2048 bytes | TID 1 TDEST 0 TUSER 1 | 0x10000200 .. 0x100003FF
   ...
   BD 7: STATUS 0x8C000800 2048 bytes | TID 1 TDEST 0 TUSER 7 | 0x10000E00 .. 0x10000FFF
-S2MM: CCR 0x00010101  CSR 0x00000002 Idle  CHEN 0x00000001  ERR 0x00000000  dropped (total) 1
-ch1: CR 0x00010101  SR 0x000101..  ramp overflow 0
+S2MM: CCR 0x00010101  CSR 0x00000002 Idle  CHEN 0x00000001  ERR 0x00000000  dropped (total) 36
+ch1: CR 0x00010101  SR 0x00010131  ramp overflow 0
 PASS
 ```
 
-- **`STATUS 0x8C000800`**: `Cmplt` + `RXSOF` + `RXEOF` + `0x800` = 2048 bytes. En Vitis salía
-  `0x8C000000` porque el programa quitaba los bytes.
-- **Datos `0x10000000 .. 0x100001FF`**: canal 1 en `[31:28]` y muestras 0..511. El paquete
-  siguiente sigue en 512 (`0x10000200`): la rampa es **continua** entre paquetes.
-- **El tiempo**: 4096 µs de rampa más la latencia del polling de Python (hasta ~0,3 ms más). Es
-  una predicción.
-- **`dropped after the last BD 1`**: el 9.º paquete, el que la rampa termina al pararla. Puede salir
-  2 si Python tarda más de un paquete (512 µs) en pararla.
-- **`CSR Idle`**: el canal se quedó sin descriptores, como en las etapas 1 y 2 de Vitis.
+- **Los datos, perfectos**: `STATUS 0x8C000800` = `Cmplt` + `RXSOF` + `RXEOF` + `0x800` (2048
+  bytes); `TID 1 TDEST 0 TUSER 0..7`; canal 1 en `[31:28]` y muestras 0..4095 continuas entre
+  paquetes (`0x100001FF` → `0x10000200`). En Vitis el status salía `0x8C000000` porque el programa
+  quitaba los bytes.
+- **`SR 0x00010131`, `CSR Idle`**: los mismos que la etapa 1 de Vitis (bit 4 = *packet drop*).
+- **22 445 µs en vez de ~4400, y 36 paquetes descartados en vez de 1**: las dos cosas cuadran.
+  (8 + 36) paquetes × 512 µs = 22,5 ms, así que **la rampa corrió 22,5 ms**. Ese es el tiempo que
+  Python tardó en *ver* el último `Cmplt` y parar las rampas. El DMA terminó los 8 paquetes a los
+  ~4,1 ms, y todo lo que la rampa produjo después se descartó, sin descriptor. Todavía no sé si es
+  un coste de la primera ejecución (la primera llamada a `invalidate()` y al bucle) o de cada
+  captura: hay que ejecutar la celda otra vez y comparar.
 
 ### Celda 5 — La gráfica
 
@@ -367,7 +369,8 @@ def plot_ramps(samples, period, first=0, count=None):
 plot_ramps(r, 100)
 ```
 
-Debe salir una recta de 0 a 4095 arriba y una línea plana en 0 abajo, con 7 líneas grises.
+En la placa sale lo esperado: una recta de 0 a 4095 arriba y una línea plana en 0 abajo, con 7
+líneas grises.
 
 ## 7.3 Etapa 3 — Las cuatro rampas
 
@@ -430,7 +433,9 @@ Prueba también con periodo 2 o 1: la escalera se hace más empinada.
 
 ## Checklist
 
-- [ ] Celda 2: registros tras el reset y `ramp overflow 0`.
-- [ ] Etapa 2: 8/8 paquetes, `TUSER` 0..7, primera muestra 0, 0 perdidas; recta y línea plana.
+- [x] Celda 2: registros tras el reset y `ramp overflow 0` (idénticos a lo predicho).
+- [x] Etapa 2: 8/8 paquetes, `TUSER` 0..7, primera muestra 0, 0 perdidas; recta y línea plana.
+      El polling tardó 22,4 ms en ver el final (36 paquetes descartados): repetir para ver si es
+      solo la primera ejecución.
 - [ ] Etapa 3, periodo 8: 4 × 64/64, 0 perdidas, las cuatro rectas superpuestas.
 - [ ] Periodo 4: muestras perdidas sin descriptores malos; la escalera en el zoom.

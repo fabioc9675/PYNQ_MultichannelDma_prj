@@ -257,7 +257,16 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         arranca las rampas con una escritura del GPIO, polling, para y revisa; `plot_ramps` dibuja
         valor y `valor − índice` (pérdidas acumuladas). Reset por el CCR S2MM (0x500: no hay MM2S).
         Etapas: registros → 1 rampa P=100 ×8 → 4 rampas P=8 ×64 → P=4 (pérdidas, escalera).
-        Probado contra un modelo simulado (venv en el scratchpad); falta la placa.
+        Probado contra un modelo simulado (venv en el scratchpad). El notebook del usuario se
+        guarda en **`Products/pynq/mcdma_ramp.ipynb`** (no en `PYNQ/`).
+    - [x] Placa (PYNQ 3.0.1): celda 2 idéntica a lo predicho (CCR 0x00010100, Halted, CHEN 0x1,
+          CR 0x00010100, SR 0x00010101, overflow 0). Etapa 2 PASS: 8/8, `0x8C000800`, TUSER 0..7,
+          muestras 0..4095 continuas, SR 0x00010131, CSR Idle, gráfica correcta. Pero **22 445 µs y
+          36 descartados** (predije ~4400 y 1): 44 paquetes × 512 µs = 22,5 ms, así que la rampa
+          corrió hasta que Python vio el último `Cmplt`. Falta saber si es solo la primera ejecución
+          (repetir la celda 4). En su celda 5 falta la línea `MaxNLocator` (eje con decimales; cosmético).
+    - [ ] **Siguiente (oficina):** repetir la celda 4; celdas 6 (4 rampas, P = 8 ×64) y 7 (P = 4,
+          pérdidas y escalera); registrar en `docs/07`. Luego, iteración 3.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
