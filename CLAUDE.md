@@ -265,8 +265,18 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           36 descartados** (predije ~4400 y 1): 44 paquetes × 512 µs = 22,5 ms, así que la rampa
           corrió hasta que Python vio el último `Cmplt`. Falta saber si es solo la primera ejecución
           (repetir la celda 4). En su celda 5 falta la línea `MaxNLocator` (eje con decimales; cosmético).
-    - [ ] **Siguiente (oficina):** repetir la celda 4; celdas 6 (4 rampas, P = 8 ×64) y 7 (P = 4,
-          pérdidas y escalera); registrar en `docs/07`. Luego, iteración 3.
+    - [x] Notebook guardado (PYNQ 3.1.1 según la celda 1): celda 4 repetida → **5331 µs, 3 descartados**
+          (los 22 ms eran de la primera ejecución). Celda 6 (4 rampas, P = 8 ×64): PASS, 0 perdidas,
+          rectas superpuestas; tiempos de 257 en 257 µs = coste de un `invalidate()` + lectura (polling
+          en orden), 25 descartados por canal (predije 1: las rampas corren hasta que Python ve el
+          último). Celda 7 (P = 4): FAIL previsto, descriptores perfectos, overflow 255, pérdidas
+          **2141/2285/2429/2573 (+144 exacto por canal** = 5,76 µs = un paquete de 2 KB a ~354 MB/s:
+          el último paquete de cada canal llega un turno de switch después). Escalera desde la palabra
+          ~11 500–14 000 (yo dije "~4 paquetes": mal; la FIFO de 2048 se llena con el déficit, ~16 % a
+          ~336 MB/s de arranque → ~12 800 palabras), pendiente 10,2 % → ~359 MB/s. El zoom del
+          paquete 20 salió plano por eso; la guía ahora hace zoom en el paquete 50.
+    - [ ] **Siguiente:** zoom en el paquete 50 (opcional, un escalón de ~58 muestras al principio del
+          paquete) y cerrar la iteración 2. Luego, iteración 3.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de

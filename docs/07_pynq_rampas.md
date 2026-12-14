@@ -327,9 +327,12 @@ PASS
 - **22 445 µs en vez de ~4400, y 36 paquetes descartados en vez de 1**: las dos cosas cuadran.
   (8 + 36) paquetes × 512 µs = 22,5 ms, así que **la rampa corrió 22,5 ms**. Ese es el tiempo que
   Python tardó en *ver* el último `Cmplt` y parar las rampas. El DMA terminó los 8 paquetes a los
-  ~4,1 ms, y todo lo que la rampa produjo después se descartó, sin descriptor. Todavía no sé si es
-  un coste de la primera ejecución (la primera llamada a `invalidate()` y al bucle) o de cada
-  captura: hay que ejecutar la celda otra vez y comparar.
+  ~4,1 ms, y todo lo que la rampa produjo después se descartó, sin descriptor.
+- **Era la primera ejecución.** Al repetir la celda (In [22] del notebook guardado):
+  `8/8 packets in 5331 us` y `dropped after the last BD 3`. La cuenta cuadra igual:
+  ~5,6 ms de rampa / 512 µs = 11 paquetes, 8 con descriptor y 3 descartados. Los ~1,2 ms sobre
+  los 4096 µs de la rampa son el polling de Python: cada vuelta hace un `invalidate()` y una lectura
+  del descriptor, y solo para las rampas cuando ve el `Cmplt`.
 
 ### Celda 5 — La gráfica
 
@@ -385,22 +388,32 @@ r = capture((1, 2, 3, 4), 64, 8)
 plot_ramps(r, 8)
 ```
 
-Salida esperada:
+Salida en la placa:
 
 ```
 4 ramp(s), period 8 (80 ns per sample), 64 packets of 2048 bytes each: ramps alone 2621 us
-ch1: 64/64 packets in   2900 us, bad 0, TUSER wrong 0, wrong channel 0, first sample 0, samples lost 0, ramp overflow 0, dropped after the last BD 1
-ch2: 64/64 packets in   2900 us, ...
-ch3: ...
-ch4: ...
-S2MM: CCR 0x00010101  CSR 0x00000002 Idle  CHEN 0x0000000F  ERR 0x00000000  dropped (total) 4
-...
+ch1: 64/64 packets in   3601 us, bad 0, TUSER wrong 0, wrong channel 0, first sample 0, samples lost 0, ramp overflow 0, dropped after the last BD 25
+ch2: 64/64 packets in   2820 us, bad 0, TUSER wrong 0, wrong channel 0, first sample 0, samples lost 0, ramp overflow 0, dropped after the last BD 25
+ch3: 64/64 packets in   3078 us, bad 0, TUSER wrong 0, wrong channel 0, first sample 0, samples lost 0, ramp overflow 0, dropped after the last BD 25
+ch4: 64/64 packets in   3333 us, bad 0, TUSER wrong 0, wrong channel 0, first sample 0, samples lost 0, ramp overflow 0, dropped after the last BD 25
+S2MM: CCR 0x00010101  CSR 0x00000002 Idle  CHEN 0x0000000F  ERR 0x00000000  dropped (total) 100
+ch1: CR 0x00010101  SR 0x00010131  ramp overflow 0
+ch2: CR 0x00010101  SR 0x00010131  ramp overflow 0
+ch3: CR 0x00010101  SR 0x00010131  ramp overflow 0
+ch4: CR 0x00010101  SR 0x00010131  ramp overflow 0
 PASS
 ```
 
 En la gráfica, **las cuatro rectas quedan una encima de otra** (las rampas arrancan juntas y no
-pierden nada), y abajo las cuatro líneas están planas en 0. Cada canal termina en ~2,6 ms; los
-tiempos de la tabla se distinguen solo por el orden del polling.
+pierden nada), y abajo las cuatro líneas están planas en 0.
+
+- **Los tiempos son del polling, no del DMA.** Van de ~257 en ~257 µs: 2820 (ch2), 3078 (ch3),
+  3333 (ch4) y 3601 (ch1). Cada `invalidate()` + lectura cuesta eso, y el bucle revisa los
+  canales en orden: ch1 se revisó justo antes de terminar (~2,6 ms) y le volvió a tocar una vuelta
+  entera después (4 × 257 µs).
+- **25 descartados por canal** (yo predije 1): las rampas corren hasta que Python ve el último
+  canal. 3601 µs / 40,96 µs por paquete ≈ 89 paquetes, 64 con descriptor → 25. Como en la celda 4,
+  el contador es un reloj de cuánto tardó Python en parar.
 
 ### Celda 7 — Más de lo que cabe: periodo 4
 
@@ -415,21 +428,46 @@ plot_ramps(r, 4)
 plot_ramps(r, 4, first=20 * PKT_WORDS, count=200)   # 200 words of packet 20
 ```
 
-Qué esperar (predicción):
+Salida en la placa:
 
-- **`FAIL`**, porque hay muestras perdidas. Pero los descriptores siguen perfectos: `bad 0`,
-  `TUSER wrong 0`, y `ramp overflow 255` en las cuatro. Falta ancho de banda, no descriptores.
-- **Del orden de 2000–4000 muestras perdidas por canal**. La cuenta: el S2MM tarda ~1,5 ms en
-  escribir los 512 KB; en ese tiempo cada rampa produce ~37 000 muestras y llegan 32 768. Las FIFO
-  se quedan con parte de la diferencia.
-- **Primera gráfica:** abajo, cuatro líneas en 0 durante los primeros paquetes que luego **suben**
-  casi en línea recta. La pendiente es la fracción que se pierde (~11 %).
-- **Segunda gráfica**, 200 palabras del paquete 20: la línea de abajo es una **escalera**. Cada
-  escalón es un hueco en los datos, y cada canal pierde en momentos distintos según le toque el
-  turno del switch. En el experimento C de Vitis el patrón era *16 muestras pasan / 2 se pierden*
-  dentro del turno de un canal.
+```
+4 ramp(s), period 4 (40 ns per sample), 64 packets of 2048 bytes each: ramps alone 1311 us
+ch1: 64/64 packets in   2597 us, bad 0, TUSER wrong 0, wrong channel 0, first sample 0, samples lost 2141, ramp overflow 255, dropped after the last BD 114
+ch2: 64/64 packets in   2960 us, bad 0, TUSER wrong 0, wrong channel 0, first sample 0, samples lost 2285, ramp overflow 255, dropped after the last BD 114
+ch3: 64/64 packets in   3398 us, bad 0, TUSER wrong 0, wrong channel 0, first sample 0, samples lost 2429, ramp overflow 255, dropped after the last BD 114
+ch4: 64/64 packets in   3726 us, bad 0, TUSER wrong 0, wrong channel 0, first sample 0, samples lost 2573, ramp overflow 255, dropped after the last BD 114
+S2MM: CCR 0x00010101  CSR 0x00000002 Idle  CHEN 0x0000000F  ERR 0x00000000  dropped (total) 456
+ch1: CR 0x00010101  SR 0x00010131  ramp overflow 255
+...
+FAIL: 4 channel(s)
+```
 
-Prueba también con periodo 2 o 1: la escalera se hace más empinada.
+- **`FAIL` por falta de ancho de banda, no de descriptores:** `bad 0`, `TUSER wrong 0`,
+  `ramp overflow 255` en las cuatro, y entre 2141 y 2573 muestras perdidas por canal (predicción:
+  2000–4000).
+- **Las pérdidas crecen 144 por canal (2141, 2285, 2429, 2573), exacto.** 144 muestras a
+  25 Msamples/s son 5,76 µs, lo que tarda el S2MM en escribir un paquete de 2 KB a ~354 MB/s
+  (5,8 µs). El último paquete de cada canal llega un turno del switch después que el del canal
+  anterior, y mientras tanto su rampa siguió produciendo: un paquete de retraso = 144 muestras más
+  entre la primera y la última.
+- **Primera gráfica:** abajo, cuatro líneas en 0 hasta la palabra ~11 500–14 000 (paquete
+  ~23–27), y desde ahí una **escalera** casi recta, un escalón por paquete. Pendiente de ch1:
+  2141 perdidas de ~20 900 producidas = 10,2 %, es decir, el S2MM escribió ~359 MB/s de los 400
+  (exp. D de Vitis: 354).
+- **Por qué tardan tanto en empezar las pérdidas** (yo había escrito "los primeros ~4 paquetes", y
+  estaba mal): cada FIFO guarda 2048 palabras, pero se llena solo con el **déficit**, una fracción
+  pequeña de lo que produce la rampa. Con el S2MM a ~336 MB/s al arrancar (exp. C), el déficit es
+  ~16 %, y 2048 / 0,16 ≈ 12 800 palabras: justo donde empieza la escalera.
+- **Segunda gráfica (paquete 20): plana.** Por lo anterior, el paquete 20 todavía no pierde nada.
+  Para ver un escalón, haz el zoom en un paquete de la zona que pierde. Cada escalón es un bloque
+  de ~58 muestras perdidas por paquete (2141 / 37), al principio del paquete (exp. C: desde
+  `512·k + 3`):
+
+```python
+plot_ramps(r, 4, first=50 * PKT_WORDS - 20, count=100)   # around the start of packet 50
+```
+
+Prueba también con periodo 2 o 1: la escalera empieza antes y se hace más empinada.
 
 ## Checklist
 
@@ -437,5 +475,7 @@ Prueba también con periodo 2 o 1: la escalera se hace más empinada.
 - [x] Etapa 2: 8/8 paquetes, `TUSER` 0..7, primera muestra 0, 0 perdidas; recta y línea plana.
       El polling tardó 22,4 ms en ver el final (36 paquetes descartados): repetir para ver si es
       solo la primera ejecución.
-- [ ] Etapa 3, periodo 8: 4 × 64/64, 0 perdidas, las cuatro rectas superpuestas.
-- [ ] Periodo 4: muestras perdidas sin descriptores malos; la escalera en el zoom.
+- [x] Etapa 2 repetida: 5331 µs y 3 descartados; los 22 ms eran solo de la primera ejecución.
+- [x] Etapa 3, periodo 8: 4 × 64/64, 0 perdidas, las cuatro rectas superpuestas (25 descartados por canal: polling).
+- [x] Periodo 4: 2141..2573 perdidas (+144 por canal), descriptores perfectos, escalera desde el paquete ~23.
+- [ ] Zoom en el paquete 50: un escalón de ~58 muestras al principio del paquete.
