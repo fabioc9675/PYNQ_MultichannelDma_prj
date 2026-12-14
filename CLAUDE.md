@@ -301,7 +301,11 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
       (`sim_mem.c` en el scratchpad, reemplaza `pynq_mem.c`); mutantes detectados: direcciones
       virtuales en el BD, salto ±1 (por eso `gaps`, el `samples lost` neto lo escondía; el notebook
       tiene el mismo punto ciego).
-  - [ ] Etapa 1 (1 rampa, P = 100, 8×2 KB, polling): predicción ~4100 µs, 1 descartado, `0x8C000800`.
+  - [x] Etapa 1 verificada en la placa (Z2): `make` sin warnings (gcc 11.2, `-lxrt_coreutil`), PASS,
+        8/8, `0x8C000800`, TID 1 TDEST 0 TUSER 0..7, gaps 0, **4106 µs** (Vitis 4107, PYNQ 5331),
+        1 descartado; BO de XRT en `phys 0x15900000`. Registros idénticos a Vitis/PYNQ. Tropiezos: el
+        usuario nombró `mcmda_user.c` y su editor guarda CRLF (el `make` de la placa lo toleró;
+        el repo pide LF).
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
       Vitis no sirve tal cual: guarda punteros de CPU en NXTDESC). Primero en el Linux de PYNQ

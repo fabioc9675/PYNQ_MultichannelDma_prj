@@ -618,9 +618,43 @@ Qué espero en la placa:
 - Si sale `open /dev/mem: Permission denied`, falta el `sudo`. Si `make` dice
   `uuid/uuid.h: No such file`, falta `uuid-dev`.
 
+### Resultado en la placa
+
+`make` compiló y enlazó sin warnings con el `gcc` 11.2 de la placa. La salida, idéntica a la
+esperada salvo la dirección física y el tiempo:
+
+```
+DMA memory (CMA through XRT): phys 0x15900000, 4194304 bytes, uncached
+...
+ch1: 8 BDs at 0x15900000, buffers at 0x15900200
+  BD 0: STATUS 0x8C000800 2048 bytes | TID 1 TDEST 0 TUSER 0 | 0x10000000 .. 0x100001FF
+  ...
+  BD 7: STATUS 0x8C000800 2048 bytes | TID 1 TDEST 0 TUSER 7 | 0x10000E00 .. 0x10000FFF
+ch1: 8/8 packets in 4106 us (ramp alone 4096 us), bad 0, TUSER wrong 0, wrong channel 0, first sample 0, gaps 0, samples lost 0, ramp overflow 0, dropped after the last BD 1
+S2MM: CCR 0x00010101  CSR 0x00000002 Idle  CHEN 0x00000001  ERR 0x00000000  dropped (total) 1
+ch1: CR 0x00010101  SR 0x00010131
+PASS
+```
+
+| | Vitis bare-metal | PYNQ (Python) | C en Linux |
+|---|---|---|---|
+| Tiempo hasta ver el último `Cmplt` | 4107 µs | 5331 µs | **4106 µs** |
+| Descartados al parar | 1 | 3 | **1** |
+
+- **4106 µs**: la rampa tarda 4096 µs y la latencia de ver el `Cmplt` es de ~10 µs. Desde Linux,
+  en espacio de usuario, el polling sobre memoria sin caché va tan rápido como en bare-metal;
+  PYNQ perdía ~1,2 ms en los `invalidate()`.
+- **`phys 0x15900000`**: un buffer de la CMA que dio XRT. Los descriptores tienen esa dirección
+  física y el DMA escribió justo ahí: la separación virtual/física funciona.
+
+**Dos tropiezos al escribir los archivos**: un `.c` con el nombre mal escrito (`mcmda_user.c`:
+`make` dice `No rule to make target 'mcdma_user.c'`) y finales de línea **CRLF** del editor de
+Windows. Al `gcc` y al `make` de la placa no les afectó, pero el repo pide LF (`.gitattributes`);
+en VS Code se cambia abajo a la derecha (**CRLF → LF**), o con `sed -i 's/\r$//' <archivos>`.
+
 ## Checklist
 
 - [x] CMA liberada (~49 MB libres de 128).
 - [x] u-dma-buf como submódulo en `Linux/udmabuf` (`v5.9.0`), para PetaLinux. En PYNQ no compila.
-- [ ] Headers de XRT y `uuid-dev` en la placa.
-- [ ] Etapa 1: `make` sin warnings, 8/8, `0x8C000800`, TID 1 TDEST 0 TUSER 0..7, gaps 0, ~4100 µs.
+- [x] Headers de XRT y `uuid-dev` en la placa.
+- [x] Etapa 1: `make` sin warnings, 8/8, `0x8C000800`, TID 1 TDEST 0 TUSER 0..7, gaps 0, **4106 µs**, 1 descartado.
