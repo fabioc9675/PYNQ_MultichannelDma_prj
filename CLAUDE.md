@@ -219,8 +219,14 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           1 descartado por canal al parar (el 9.º paquete que la rampa termina). Orden de llegada
           `1 3 4 2` estable (yo predije `1 2 3 4`): el `arb_rr` del switch gira contador y
           prioridades en cada ciclo libre, así que el orden depende del ciclo de las peticiones;
-          es justo, por paquete. Falta exp. C: periodos 4..1 → r del S2MM con 4 canales
-          (predicción ~210 µs para P ≤ 4, pérdidas si r·P < 2).
+          es justo, por paquete.
+    - [x] Exp. C (4 rampas, 8 paquetes): P 4/3/2/1 → 206/206/201/195 µs, 318/318/326/336 MB/s. Sin
+          huecos con P ≥ 3, con huecos con P ≤ 2. **S2MM con 4 canales ~336 MB/s (r ≈ 0,84)**; en un
+          turno, ráfagas de 16 a 16/18. P = 3: `overflow` 255 con 0 huecos (las pérdidas caen en
+          los paquetes 9+, que se descartan): `overflow` no basta, hay que mirar datos/`TUSER`. Con
+          P ≤ 2 las pérdidas van en bloques desde 512·k + 3 (el switch vacía las FIFO paquete a
+          paquete; FIFO = 2048 + ~3). El canal que va primero en la ronda no pierde. Etapa 3:
+          P ≥ 6 con margen (P = 5 justo).
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de

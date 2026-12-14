@@ -8,7 +8,7 @@ programa completo que creas en `Vitis/ramp_app/src/main.c`; las siguientes son c
 | Etapa | Qué aprende | Estado |
 |---|---|---|
 | 1 | Una rampa (canal 1) por polling: control por GPIO, continuidad, sideband, paquetes descartados, caudal | ✅ verificada en la placa |
-| 2 | Las 4 rampas a la vez: el switch reparte por `TDEST`, cada una en su canal; caudal real del S2MM | ✅ verificada en la placa (falta el exp. C) |
+| 2 | Las 4 rampas a la vez: el switch reparte por `TDEST`, cada una en su canal; caudal real del S2MM | ✅ verificada en la placa |
 | 3 | Streaming continuo: anillo de descriptores re-armado en la interrupción; caudal máximo sin overflow | — |
 
 Diferencia de fondo con la iteración 1: allí el PS decidía **cuándo** salían los datos (al
@@ -1432,6 +1432,48 @@ ventaja antes de terminar sus 4096 palabras, es decir, si **r · P < 2**. Con r 
   paquetes. En streaming continuo (etapa 3) la condición es más dura: 1600/P < 315 MB/s, es decir,
   **P ≥ 6**.
 
+#### Resultado en la placa
+
+| `RAMP_PERIOD` | Rampas solas | Tiempo | MB/s | `overflow` | Huecos en los datos | Orden de llegada |
+|---|---|---|---|---|---|---|
+| 4 | 163 µs | 206 µs | 318 | 0 | 0 | `3 1 2 4`, luego `1 2 3 4` |
+| 3 | 122 µs | 206 µs | 318 | 255, 244, 255, 255 | **0** | `2 4 1`, luego `2 3 4 1`… |
+| 2 | 81 µs | 201 µs | 326 | 255 ×4 | ch1 0; ch2 1364, ch3 500, ch4 788 | `1 3 4`, luego `1 2 3 4` |
+| 1 | 40 µs | 195 µs | 336 | 255 ×4 | 2945…5825 por canal | `2 4 1`, luego `2 3 4 1`… |
+
+Los descriptores salen perfectos en las cuatro corridas (4 × 8, `TUSER` 0..7, 2048 bytes): se
+pierden muestras dentro de los paquetes, nunca paquetes.
+
+- **La predicción se cumple en lo grueso:** ~200 µs con P ≤ 4, sin huecos con P ≥ 3 y con huecos
+  con P ≤ 2.
+- **El S2MM con cuatro canales escribe a ~336 MB/s** (r ≈ 0,84 palabras/ciclo), algo más que lo
+  estimado con un canal. Los MB/s suben al bajar P porque el tiempo incluye el arranque, cuando
+  el S2MM aún espera a las rampas: cuanto más rápidas, antes trabaja a tope. P = 1 es la medida
+  más limpia.
+- **Con P = 3 hay `overflow` 255 y 0 huecos.** No es una contradicción: el contador cuenta
+  muestras perdidas en **cualquier** paquete. Las rampas siguen produciendo los paquetes 9, 10…
+  con las FIFO llenas de paquetes pendientes, y esas muestras se pierden en paquetes que después
+  se descartan (3 a 5 por canal al final). Para saber si se perdió algo de lo recibido hay que
+  mirar los datos (o `TUSER`), no solo `overflow`.
+- **Con P ≤ 2 las pérdidas van en bloques y empiezan en una frontera de paquete + 3** (palabras
+  2051, 2563, 3075, 3587 = 512·k + 3). El switch vacía una FIFO **paquete a paquete**: mientras
+  atiende a otros canales, la FIFO de este no se vacía nada, se llena y la rampa pierde muestras
+  hasta que le toca el turno. Por eso no empiezan en la palabra ~3400 que predije con un drenaje
+  continuo. El +3 indica que la FIFO guarda 2048 palabras más ~3 en sus registros de salida.
+- **Con P = 2, ch1 no pierde nada y ch2 es el que más pierde.** El primer turno fue `1 3 4` (ch2
+  se quedó fuera), así que ch1 va siempre el primero en cada ronda y ch2 el último. El reparto es
+  justo en paquetes, pero no en espera.
+- **Con P = 1, dentro de un turno pasan 16 palabras y se pierden 2** (en ch1, 3 y 1 alternados).
+  Cuando el switch atiende a un canal, el S2MM acepta ráfagas de 16 palabras (64 B) a
+  16/18 ≈ 0,89 palabras/ciclo. La media, 0,84, es algo menor por los cambios de paquete y las
+  lecturas de descriptores.
+- **El orden de llegada cambia con la carga.** El primer turno depende del ciclo en que llegan las
+  peticiones (como en la etapa 2). Con todas las FIFO esperando siempre, el *round-robin* da una
+  vuelta ordenada (`1 2 3 4` o una rotación de ese orden).
+
+Para la etapa 3 (streaming continuo), las cuatro rampas tienen que caber en ~336 MB/s:
+1600/P < 336 da **P ≥ 5** (320 MB/s, muy justo); **P ≥ 6** (267 MB/s) deja margen.
+
 ## Checklist
 
 - [x] `./xsct.sh platform.tcl ramp` y `./xsct.sh app.tcl ramp` crean `mcdma_ramp_platform` y `ramp_app`.
@@ -1442,4 +1484,5 @@ ventaja antes de terminar sus 4096 palabras, es decir, si **r · P < 2**. Con r 
 - [x] Experimento A (periodo 1): 52 µs, 0 muestras perdidas, stream a 0,996 palabras/ciclo.
 - [x] Etapa 2: 4 × 8/8, cada canal con su `TID`/`TDEST`/`TUSER` y datos continuos, `CHEN 0xF`,
       orden `1 3 4 2` estable, 4120 µs, 1 paquete descartado por canal al parar.
-- [ ] Experimento C: tiempo y pérdidas con `RAMP_PERIOD` 4, 3, 2, 1 → r del S2MM con 4 canales.
+- [x] Experimento C: P = 4, 3 → 206 µs sin huecos; P = 2, 1 → huecos en bloques desde 512·k + 3;
+      S2MM con 4 canales a ~336 MB/s (r ≈ 0,84); `overflow` también cuenta paquetes descartados.
