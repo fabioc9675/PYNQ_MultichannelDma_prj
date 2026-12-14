@@ -166,6 +166,14 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           3953, patrón 16 pasan / ~19 se pierden → S2MM a ~180 MB/s (una ráfaga de 64 B cada
           ~350 ns). En la iteración 1 el S2MM hacía ~306 MB/s con HP0 por `axi_mem_intercon`
           propio; aquí va por el crossbar 3×3 compartido: sospecha principal, sin demostrar.
+    - [ ] **Separar HP0 (opción A, acordada):** mismo proyecto `mcdma_ramp`, el usuario edita el BD
+          con `docs/05` §5.7 (pasos 16–22): `ps7_0_axi_periph` 3×3 → 1×2 (GP0 → GPIO, MCDMA) y
+          `axi_mem_intercon` nuevo 2×1 (S00 = S2MM, S01 = SG → HP0), relojes FCLK0 y resets
+          `peripheral_aresetn` como en la iteración 1; direcciones iguales. Los `.bd` confirman que el
+          MCDMA está igual en ambas iteraciones: es un solo cambio. Luego exp. A' (`docs/06`): mismo
+          código, periodo 1; predicción r ≈ 0,77 → ~53 µs y 0 pérdidas si el culpable era el crossbar,
+          ~98 µs si no (con r ≥ 0,5 ya no se pierde nada: la medida buena es el tiempo). XSA viejo en
+          `28546f1`. `hog.sh` y `Vitis/xsct.sh` detectan Xilinx en `/c` o `/d`.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de

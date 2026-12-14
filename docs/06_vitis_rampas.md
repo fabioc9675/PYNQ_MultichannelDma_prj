@@ -591,6 +591,56 @@ Esto cambia la etapa 3: si el PS no re-arma descriptores a tiempo, lo que se pie
 solo mide si el ancho de banda hacia la DDR alcanza. Y como `TUSER` lleva el número de paquete,
 un salto en `TUSER` entre dos descriptores dice **cuántos** paquetes se perdieron y **cuáles**.
 
+### Experimento A': repetir A con HP0 separado
+
+Requiere el hardware de la [sección 5.7](05_rampas_pl.md#57-separar-el-camino-a-hp0-por-qué-el-s2mm-va-a-180-mbs)
+(S2MM y SG con su propio interconnect hacia HP0). El código es **el mismo** del experimento A:
+solo cambia el bitstream.
+
+1. Regenera la plataforma con el XSA nuevo (en **Git Bash**, desde `Vitis/`):
+
+   ```bash
+   rm -rf mcdma_ramp_platform
+   ./xsct.sh platform.tcl ramp
+   ./xsct.sh app.tcl ramp
+   ```
+
+   Borrar la carpeta es importante: `run.tcl` programa el primer `.bit` que encuentra en
+   `mcdma_ramp_platform/export/.../hw`, y el nombre del `.bit` lleva la versión.
+
+2. En `main.c`, el periodo a 1, igual que en el experimento A (el bloque del experimento B puede
+   quedarse; con periodo 1 contará muchos más paquetes descartados, y no importa):
+
+   ```c
+   #define RAMP_PERIOD        1             /* 1 x 10 ns = 100 Msample/s   */
+   ```
+
+3. Compila y ejecuta:
+
+   ```bash
+   ./xsct.sh -eval "setws .; app build -name ramp_app"
+   ./xsct.sh run.tcl ramp
+   ```
+
+   Comprueba en la primera línea de `run.tcl` que el `Bitstream:` es el de la versión nueva.
+
+**Predicción.** Sea *r* la fracción de palabras por ciclo que el DMA logra escribir (antes,
+r ≈ 0,48). La rampa produce 1 palabra por ciclo y la FIFO aguanta 2048 de ventaja: la primera
+pérdida llega en la palabra 2048 / (1 − r), y si eso pasa de 4096 (r ≥ 0,5) **no se pierde
+nada**. Entonces:
+
+| Si el culpable era… | r | Tiempo de 8 × 2 KB | Pérdidas |
+|---|---|---|---|
+| el crossbar compartido (S2MM como en la iteración 1, ~306 MB/s) | ~0,77 | 4096 / 0,77 ≈ **53 µs** | **0**, overflow 0 |
+| otra cosa (nada cambia) | ~0,48 | ~98 µs, como antes | desde la palabra ~3953 |
+
+Un valor intermedio también dice algo: el tiempo da *r* (r ≈ 41 µs / tiempo medido) y la primera
+pérdida lo confirma. Como basta r ≥ 0,5 para no perder nada, **la medida buena es el tiempo**, no
+las pérdidas.
+
+Si nada cambia, la sospecha siguiente es el propio S2MM: ráfagas de 16 × 32 bits (64 B) y cuántas
+escrituras deja pendientes a la vez; eso se ve en su configuración y en el HDL del IP.
+
 ## Checklist
 
 - [x] `./xsct.sh platform.tcl ramp` y `./xsct.sh app.tcl ramp` crean `mcdma_ramp_platform` y `ramp_app`.
@@ -598,3 +648,4 @@ un salto en `TUSER` entre dos descriptores dice **cuántos** paquetes se perdier
 - [x] Etapa 1: 4096 palabras continuas, 0 gaps, overflow 0, 4107 µs (rampa sola 4096 µs).
 - [x] Experimento B: 90 paquetes descartados en 50 344 µs (98 hechos − 8 con descriptor), overflow 0.
 - [x] Experimento A (periodo 1): 98 µs, 188 muestras perdidas desde la palabra 3953, S2MM a ~180 MB/s.
+- [ ] Experimento A' (periodo 1, HP0 con interconnect propio): tiempo y pérdidas comparados con A.

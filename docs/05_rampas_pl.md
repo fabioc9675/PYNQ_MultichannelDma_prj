@@ -541,6 +541,124 @@ Resultado del primer build: `mcdma_ramp-v0.0.0-23357BA-dirty`, **WNS +0.268 ns**
 el +1.01 ns del loopback, pero cumple), 6612 LUT (12.4 %), 8773 FF (8.3 %), 18.5 BRAM (13 %: las
 4 FIFO de 2048 más las del MCDMA). Siguiente: [guía 6, Vitis](06_vitis_rampas.md).
 
+## 5.7 Separar el camino a HP0 (¿por qué el S2MM va a 180 MB/s?)
+
+En el [experimento A](06_vitis_rampas.md#experimento-a-la-rampa-a-toda-velocidad) el S2MM escribió
+en la DDR a **~180 MB/s**; en la iteración 1, a **~306 MB/s** (y con el MM2S leyendo a la vez).
+Comparando los dos `.bd`, el MCDMA tiene la misma configuración y lo único distinto es el camino a
+HP0:
+
+| | Iteración 1 (`mcdma_bd`) | Rampas, primer build | Rampas, este cambio |
+|---|---|---|---|
+| GP0 → registros | `ps7_0_axi_periph` 1×1 | `ps7_0_axi_periph` **3×3**, compartido con… | `ps7_0_axi_periph` **1×2** (GPIO, MCDMA) |
+| SG + S2MM → HP0 | `axi_mem_intercon` propio (3×1) | …el mismo crossbar | `axi_mem_intercon` **propio (2×1)** |
+
+Es **un solo cambio** de hardware y el código de Vitis no cambia (direcciones e IRQ iguales): si el
+caudal sube, el culpable era el crossbar compartido. El build anterior no se pierde: su XSA está en
+git (`git show 28546f1:Products/mcdma_ramp_bd_wrapper.xsa > viejo.xsa`).
+
+### Paso 16 – Abrir el proyecto
+
+En un PC sin `Projects/mcdma_ramp` (por ejemplo, el de casa), créalo primero, en **Git Bash** desde
+la raíz del repo:
+
+```bash
+./hog.sh CREATE mcdma_ramp
+```
+
+`hog.sh` encuentra Vivado 2022.2 en `C:\Xilinx` o `D:\Xilinx` (o en `XILINX_ROOT=/e/Xilinx`).
+Abre `Projects/mcdma_ramp/mcdma_ramp.xpr` en la GUI de Vivado 2022.2 y el BD `mcdma_ramp_bd`.
+
+### Paso 17 – Quitar HP0 del interconnect compartido
+
+En el diagrama, **borra estas tres conexiones** (clic en la línea → `Delete`); los bloques no se
+tocan:
+
+| Conexión | De | A |
+|---|---|---|
+| 1 | `axi_mcdma_0/M_AXI_S2MM` | `ps7_0_axi_periph/S01_AXI` |
+| 2 | `axi_mcdma_0/M_AXI_SG` | `ps7_0_axi_periph/S02_AXI` |
+| 3 | `ps7_0_axi_periph/M02_AXI` | `processing_system7_0/S_AXI_HP0` |
+
+### Paso 18 – Dejar `ps7_0_axi_periph` en 1×2
+
+Doble clic en `ps7_0_axi_periph`: **Number of Slave Interfaces = 1**, **Number of Master
+Interfaces = 2**. OK.
+
+Como los quitados son los últimos (`S01`, `S02`, `M02`), lo que queda sigue igual: `S00_AXI` ←
+`M_AXI_GP0`, `M00_AXI` → GPIO, `M01_AXI` → `S_AXI_LITE` del MCDMA. Sus pines `S01/S02/M02_ACLK` y
+`_ARESETN` desaparecen solos.
+
+### Paso 19 – Un interconnect propio para HP0
+
+*Add IP* → **AXI Interconnect**. Renómbralo **`axi_mem_intercon`** (*Block Properties → Name*,
+como en la iteración 1). Doble clic: **Number of Slave Interfaces = 2**, **Number of Master
+Interfaces = 1**. Conéctalo **a mano** (no uses *Run Connection Automation*: podría volver a
+llevarlo al interconnect compartido):
+
+| Pin de `axi_mem_intercon` | Conectar a |
+|---|---|
+| `S00_AXI` | `axi_mcdma_0/M_AXI_S2MM` |
+| `S01_AXI` | `axi_mcdma_0/M_AXI_SG` |
+| `M00_AXI` | `processing_system7_0/S_AXI_HP0` |
+| `ACLK`, `S00_ACLK`, `S01_ACLK`, `M00_ACLK` | `processing_system7_0/FCLK_CLK0` |
+| `ARESETN`, `S00_ARESETN`, `S01_ARESETN`, `M00_ARESETN` | `rst_ps7_0_100M/peripheral_aresetn` |
+
+Los relojes y resets son los mismos que usaba la iteración 1 (comprobado en su `.bd`).
+`S_AXI_HP0_ACLK` sigue en `FCLK_CLK0`: no lo toques.
+
+### Paso 20 – Address Editor
+
+Al recablear, las ventanas del MCDMA hacia la DDR pueden quedar sin asignar. Si aparecen en
+*Unassigned*, clic derecho → **Assign All**. Debe quedar:
+
+- `axi_mcdma_0` → `Data_SG` y `Data_S2MM` → `processing_system7_0/S_AXI_HP0/HP0_DDR_LOWOCM` en
+  **`0x0000_0000`, 512M** (igual que antes).
+- `processing_system7_0/Data` → `axi_gpio_0` en **`0x4120_0000`** y `axi_mcdma_0` en
+  **`0x43C0_0000`**, 64K cada uno (igual que antes).
+- Ya **no** deben aparecer las líneas *Excluded* de antes (el PS viendo `HP0_DDR_LOWOCM` y el MCDMA
+  viendo GPIO/MCDMA): eran consecuencia de compartir el crossbar.
+
+### Paso 21 – Validar y commit
+
+1. *Validate Design* (F6) → sin errores. Guarda.
+2. **No** hace falta regenerar el wrapper: los puertos externos del BD no cambian. Hog tampoco
+   necesita listas nuevas (el interconnect vive dentro del `.bd`).
+3. **Cierra Vivado** y borra la carpeta `NA/` si apareció en la raíz.
+4. En **Git Bash**, mira qué cambió:
+
+   ```bash
+   git status --short
+   git diff BD/mcdma_ramp_bd/hdl/mcdma_ramp_bd_wrapper.vhd
+   ```
+
+   Si el wrapper cambió **solo** en la línea `--Date`, descártalo (si no, el build sale `-dirty`):
+
+   ```bash
+   git checkout BD/mcdma_ramp_bd/hdl/mcdma_ramp_bd_wrapper.vhd
+   ```
+
+5. Pégame `git status --short` y, si puedes, una captura del diagrama y del Address Editor; reviso
+   el `.bd` antes del commit. Luego:
+
+   ```bash
+   git add BD/mcdma_ramp_bd/mcdma_ramp_bd.bd
+   git commit -m "Give S2MM and SG their own interconnect to HP0 in mcdma_ramp_bd"
+   ```
+
+### Paso 22 – Bitstream y XSA
+
+Con la GUI cerrada y todo en commit (en **Git Bash**):
+
+```bash
+./hog.sh WORKFLOW -recreate mcdma_ramp
+```
+
+Pégame el final del log (versión, WNS y utilización). Esperado: timing parecido al anterior
+(WNS +0.268 ns) y unos LUT de diferencia (sale un crossbar 3×3 a 64 bits; entran uno 1×2 y otro
+2×1). El nuevo XSA sustituye a `Products/mcdma_ramp_bd_wrapper.xsa`; se versiona en otro commit.
+Siguiente: [experimento A'](06_vitis_rampas.md#experimento-a-repetir-a-con-hp0-separado).
+
 ## Checklist del hardware
 
 - [x] `./sim/run_tb_axis_ramp.sh` → `TEST PASSED` (también con el archivo escrito por ti).
@@ -554,6 +672,9 @@ el +1.01 ns del loopback, pero cumple), 6612 LUT (12.4 %), 8773 FF (8.3 %), 18.5
 - [x] `Products/mcdma_ramp_bd_wrapper.xsa` sin violaciones de timing. Build
       `mcdma_ramp-v0.0.0-23357BA-dirty` (dirty solo por la fecha del wrapper, ver paso 14; decidimos
       usarlo): WNS +0.268 ns, WHS +0.034 ns, 6612 LUT (12.4 %), 8773 FF (8.3 %), 18.5 BRAM (13 %).
+- [ ] 5.7: `ps7_0_axi_periph` 1×2 (GP0 → GPIO, MCDMA) y `axi_mem_intercon` 2×1 (S2MM, SG → HP0);
+      Address Editor igual; `.bd` revisado y en commit.
+- [ ] 5.7: build nuevo sin violaciones de timing; XSA en `Products/` y en commit.
 
 ## Lo que viene en Vitis
 
