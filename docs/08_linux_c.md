@@ -82,9 +82,31 @@ vieja y fallan `git clone` (`server certificate verification failed`) y `apt upd
 
 ### Cargar el overlay
 
-El programa en C no programa el PL: lo hace PYNQ. En Jupyter, abre `mcdma_ramp.ipynb`, ejecuta
-**solo la celda 1** (`Overlay("mcdma_ramp.bit")`) y luego **Kernel → Shut Down Kernel**. El PL se
-queda programado (y FCLK0 a 100 MHz), y Python ya no toca el MCDMA mientras corre el programa.
+El programa en C no programa el PL: lo hace PYNQ, que además pone FCLK0 a 100 MHz según el
+`.hwh`. No hace falta abrir Jupyter: basta el Python de PYNQ desde la terminal. Crea en
+`Linux/mcdma_user/` el script **`load_overlay.sh`**:
+
+```bash
+#!/bin/bash
+# Load mcdma_ramp.bit with PYNQ from the command line (no Jupyter). Run with sudo.
+set -e
+source /etc/profile.d/pynq_venv.sh
+source /etc/profile.d/xrt_setup.sh 2>/dev/null || true
+python3 -c "from pynq import Overlay; Overlay('${1:-/home/xilinx/jupyter_notebooks/mcdma_ramp/mcdma_ramp.bit}'); print('overlay loaded')"
+```
+
+y en la placa, una vez después de cada arranque (o si otro programa cargó otro bitstream):
+
+```bash
+sudo bash load_overlay.sh
+```
+
+Debe imprimir `overlay loaded`. Por defecto carga `~/jupyter_notebooks/mcdma_ramp/mcdma_ramp.bit`
+(con su `.hwh` al lado, que PYNQ necesita); otra ruta se pasa como argumento. Si da
+`Bitstream file ... does not exist`, búscalo con `find /home/xilinx -name 'mcdma_ramp.*'`.
+
+Así no queda ningún kernel de Jupyter reteniendo CMA ni tocando el MCDMA. En PetaLinux esto se
+hará con `fpgautil` y un `.bin`, sin Python.
 
 ## 8.1 Etapa 1: una rampa, desde C
 
@@ -657,4 +679,5 @@ en VS Code se cambia abajo a la derecha (**CRLF → LF**), o con `sed -i 's/\r$/
 - [x] CMA liberada (~49 MB libres de 128).
 - [x] u-dma-buf como submódulo en `Linux/udmabuf` (`v5.9.0`), para PetaLinux. En PYNQ no compila.
 - [x] Headers de XRT y `uuid-dev` en la placa.
+- [x] `load_overlay.sh`: el overlay se carga sin Jupyter (`overlay loaded`).
 - [x] Etapa 1: `make` sin warnings, 8/8, `0x8C000800`, TID 1 TDEST 0 TUSER 0..7, gaps 0, **4106 µs**, 1 descartado.

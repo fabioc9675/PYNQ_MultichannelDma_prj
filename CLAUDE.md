@@ -295,7 +295,9 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
       igual con `DRM_WARN`. u-dma-buf queda para PetaLinux (receta de Yocto). Librería en dos capas:
       `pynq_mem.c` (plataforma: `mmio_t`, `dmamem_t` con virt/phys) y `mcdma_user.c` (reset,
       `s2mm_chain_init` con direcciones físicas, `mcdma_s2mm_start`). Sin `memset` sobre memoria sin
-      caché. El overlay lo carga PYNQ (celda 1 del notebook y apagar el kernel). Verificado en el PC:
+      caché. El overlay lo carga PYNQ sin Jupyter con `Linux/mcdma_user/load_overlay.sh`
+      (`source /etc/profile.d/pynq_venv.sh` + `Overlay(...)`, `sudo`; en la Z2 los archivos están en
+      `~/jupyter_notebooks/mcdma_ramp/`, no en `.../mcdma/`). Verificado en el PC:
       compila sin warnings con `arm-linux-gnueabihf-gcc` 11.2 (Vitis) a -O0/-O2 contra los headers
       de XRT 2.17 bajados de GitHub (uuid con stub), sin enlazar; y PASS contra un modelo simulado
       (`sim_mem.c` en el scratchpad, reemplaza `pynq_mem.c`); mutantes detectados: direcciones
