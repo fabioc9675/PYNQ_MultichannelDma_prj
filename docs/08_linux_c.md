@@ -51,15 +51,51 @@ grep -i cma /proc/meminfo
 
 `CmaFree` debería subir cerca de los 128 MB.
 
-### Compilar y cargar u-dma-buf
+### u-dma-buf como submódulo del repo
 
-En la placa (terminal de Jupyter o SSH, usuario `xilinx`). Necesita internet en la placa para el
-`git clone`; si no tiene, clónalo en el PC y cópialo con `scp -r`.
+u-dma-buf ([ikwzm/udmabuf](https://github.com/ikwzm/udmabuf), licencia GPL-2.0 o MIT) va en el
+repo como **submódulo**, igual que Hog, fijado en la versión **`v5.9.0`**. Así el repo siempre
+compila la misma versión, y la tendremos a mano para PetaLinux.
+
+En el **PC**, en **Git Bash**, desde la raíz del repo (una sola vez):
 
 ```bash
-cd ~
-git clone --depth 1 https://github.com/ikwzm/udmabuf.git
-cd udmabuf
+cd /c/GitHub/PYNQ_MultichannelDma_prj
+git submodule add https://github.com/ikwzm/udmabuf.git Linux/udmabuf
+git -C Linux/udmabuf checkout v5.9.0
+git add .gitmodules Linux/udmabuf
+git commit -m "Add u-dma-buf v5.9.0 as a submodule"
+```
+
+- `git submodule add` clona el repo en `Linux/udmabuf` y lo anota en `.gitmodules`.
+- `checkout v5.9.0` mueve el submódulo a esa versión; el commit guarda **ese commit exacto**.
+- `git -C <carpeta>` corre el comando dentro de la carpeta sin hacer `cd`.
+- En otro PC (o en un clon nuevo) el submódulo llega vacío hasta que corres
+  `git submodule update --init` (o clonas con `--recurse-submodules`, como por Hog).
+
+**Por qué no se clona en la placa.** `git clone` en la PYNQ falla con `server certificate
+verification failed`: la placa no tiene batería de reloj y, si no sincronizó la hora por NTP,
+arranca con una fecha vieja, así que el certificado de GitHub le parece inválido. Se copia desde el
+PC.
+
+### Copiar, compilar y cargar el módulo
+
+En el **PC**, en Git Bash, desde la raíz del repo:
+
+```bash
+scp -r Linux/udmabuf xilinx@pynq:~/
+```
+
+> Si `scp` dice `REMOTE HOST IDENTIFICATION HAS CHANGED` (la Z1 y la Z2 se llaman las dos `pynq`),
+> borra la clave vieja con `ssh-keygen -R pynq` y repite.
+
+En la **placa** (terminal de Jupyter o SSH, usuario `xilinx`). Primero la hora: si `date` muestra
+una fecha vieja, corrígela, o `make` se queja de archivos "con fecha en el futuro":
+
+```bash
+date
+sudo date -s "2026-12-14 13:00"      # solo si la fecha está mal; pon la hora actual
+cd ~/udmabuf
 make all
 sudo insmod u-dma-buf.ko udmabuf0=4194304
 sudo dmesg | tail -6
@@ -70,8 +106,8 @@ cat /sys/class/u-dma-buf/udmabuf0/phys_addr /sys/class/u-dma-buf/udmabuf0/size
 - `make all` compila el módulo contra los headers del kernel de la placa (~1 min).
 - `udmabuf0=4194304`: un buffer de **4 MB**. La etapa 1 usa 16,5 KB; el resto queda para las
   siguientes etapas.
-- `dmesg` debe mostrar `phys address = 0x...` y `buffer size = 4194304`; el mismo valor sale en
-  `phys_addr`.
+- `dmesg` debe mostrar `driver version = 5.9.0`, `phys address = 0x...` y
+  `buffer size = 4194304`; la misma dirección sale en `phys_addr`.
 - **No es permanente**: después de reiniciar la placa hay que repetir el `insmod` (el `make` no).
 
 ### Cargar el overlay
@@ -617,5 +653,6 @@ Qué espero en la placa:
 ## Checklist
 
 - [ ] CMA liberada (`CmaFree` ~128 MB).
+- [ ] u-dma-buf como submódulo en `Linux/udmabuf` (`v5.9.0`).
 - [ ] u-dma-buf compilado y cargado: `/dev/udmabuf0`, 4 MB, `phys_addr`.
 - [ ] Etapa 1: `make` sin warnings, 8/8, `0x8C000800`, TID 1 TDEST 0 TUSER 0..7, gaps 0, ~4100 µs.

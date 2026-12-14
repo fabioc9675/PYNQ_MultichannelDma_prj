@@ -284,7 +284,9 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
       6.6.10-xilinx-v2024.1): sin `CONFIG_STRICT_DEVMEM`, headers del kernel en `/lib/modules/.../build`,
       XRT 2.17 (`/usr/include/xrt`), CMA 128 MB (solo 22 MB libres con kernels de Jupyter abiertos).
       PYNQ 3.1 en Zynq-7000 reserva memoria con **XRT/zocl**, no `xlnk`. Elegido **u-dma-buf**
-      (ikwzm, compilado en la placa, `insmod u-dma-buf.ko udmabuf0=4194304`, no persiste al reiniciar)
+      (ikwzm, **submódulo `Linux/udmabuf` en `v5.9.0`**, lo agrega el usuario; se copia con `scp` porque
+      `git clone` en la placa falla por la fecha sin NTP; `make all` + `insmod u-dma-buf.ko udmabuf0=4194304`
+      en la placa, no persiste al reiniciar)
       + `/dev/mem` para registros: el mismo código servirá en PetaLinux. Librería en dos capas:
       `linux_mem.c` (plataforma: `mmio_t`, `dmamem_t` con virt/phys, `O_SYNC` = sin caché) y
       `mcdma_user.c` (reset, `s2mm_chain_init` con direcciones físicas, `mcdma_s2mm_start`). Sin
