@@ -157,6 +157,12 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           3953, patrón 16 pasan / ~19 se pierden → S2MM a ~180 MB/s (una ráfaga de 64 B cada
           ~350 ns). En la iteración 1 el S2MM hacía ~306 MB/s con HP0 por `axi_mem_intercon`
           propio; aquí va por el crossbar 3×3 compartido: sospecha principal, sin demostrar.
+    - [x] Segundo PC (casa del usuario, Vivado/Vitis 2022.2 en `D:\Xilinx`, placa **PYNQ-Z1**): la
+          etapa 1 da la misma salida que en la Z2 con el mismo bitstream (sin pines PL; PS igual:
+          50 MHz, DDR3 16 bits 525 MHz, UART0 MIO 14..15). `Products/` ya se versiona. Allí el
+          servidor de Vitis (`eclipse.exe`) se cuelga (`Invalid Workspace`, export de la plataforma
+          a medias): se compila con `arm-none-eabi-gcc` contra el BSP (`Vitis/README.md`) y
+          `run.tcl` lee de `<plataforma>/hw/`.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
