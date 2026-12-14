@@ -7,36 +7,34 @@ programa completo que creas en `Vitis/ramp_app/src/main.c`; las siguientes son c
 
 | Etapa | Qué aprende | Estado |
 |---|---|---|
-| 1 | Una rampa (canal 1) por polling: control por GPIO, continuidad de la rampa, sideband, tiempo | ✅ verificada en la placa |
+| 1 | Una rampa (canal 1) por polling: control por GPIO, continuidad, sideband, paquetes descartados, caudal | ✅ verificada en la placa |
 | 2 | Las 4 rampas a la vez: el switch reparte por `TDEST`, cada una en su canal | — |
 | 3 | Streaming continuo: anillo de descriptores re-armado en la interrupción; caudal máximo sin overflow | — |
 
 Diferencia de fondo con la iteración 1: allí el PS decidía **cuándo** salían los datos (al
 arrancar el MM2S). Aquí los datos nacen solos en el PL a su ritmo, y el PS solo puede tener
 **descriptores listos a tiempo**. Si un paquete llega a un canal **sin descriptores**, el S2MM
-**lo descarta entero y lo cuenta** (*packet drop*, visto en la etapa 1): no frena el stream, para
-no bloquear a los demás canales. La rampa solo pierde muestras (`overflow`) si el DMA en conjunto
-no da abasto, es decir, si el stream se frena por falta de ancho de banda hacia la DDR.
+**lo descarta entero y lo cuenta** (*packet drop*): no frena el stream, para no bloquear a los
+demás canales. La rampa solo pierde muestras (`overflow`) si el DMA no da abasto en conjunto.
 
 ## 6.0 Plataforma y aplicación
 
-`platform.tcl`, `app.tcl` y `run.tcl` aceptan ahora un argumento: sin nada siguen siendo los de la
-iteración 1 (`mcdma`); con **`ramp`** usan el XSA de las rampas. En **Git Bash**:
+`platform.tcl`, `app.tcl` y `run.tcl` aceptan un argumento: sin nada son los de la iteración 1
+(`mcdma`); con **`ramp`** usan el XSA de las rampas. En **Git Bash**, desde `Vitis/`:
 
 ```bash
-cd /c/GitHub/PYNQ_MultichannelDma_prj/Vitis   # o /d/GitHub/... según el PC
+rm -rf mcdma_ramp_platform    # solo si ya existía y el XSA cambió
 ./xsct.sh platform.tcl ramp   # crea mcdma_ramp_platform/ desde Products/mcdma_ramp_bd_wrapper.xsa
 ./xsct.sh app.tcl ramp        # crea ramp_app (Empty Application en C)
 ```
 
-`xsct.sh` busca Vitis 2022.2 en `C:\Xilinx` o `D:\Xilinx` y lanza `xsct.bat` con un PATH corto
-solo para ese proceso. Usa siempre el wrapper: con un PATH de Windows largo, `app build` se
-cuelga para siempre (ver [Vitis/README.md](../Vitis/README.md#por-qué-xsctsh)).
+- **Usa siempre `./xsct.sh`**: con un PATH de Windows largo, `app build` se cuelga para siempre
+  sin él (ver [Vitis/README.md](../Vitis/README.md#por-qué-xsctsh)).
+- **Borra la plataforma cuando cambie el XSA**: `run.tcl` programa el primer `.bit` que encuentra
+  en `mcdma_ramp_platform/hw`, y el nombre del `.bit` lleva la versión.
+- `app.tcl` crea `ramp_app/src/` con `lscript.ld` y sin `main.c`: ese archivo lo creas tú.
 
-Ya probé estos tres pasos en una copia aislada del workspace (y la compilación del código de la
-etapa 1). `app.tcl` crea `ramp_app/src/` con `lscript.ld` y sin `main.c`: ese archivo lo creas tú.
-
-Datos de tu hardware (`xparameters.h` del BSP generado con tu XSA `mcdma_ramp-v0.0.0-23357BA-dirty`):
+Datos del hardware (`xparameters.h` del BSP):
 
 | Qué | Macro | Valor |
 |---|---|---|
@@ -47,7 +45,7 @@ Datos de tu hardware (`xparameters.h` del BSP generado con tu XSA `mcdma_ramp-v0
 | AXI GPIO: base / device ID | `XPAR_GPIO_0_BASEADDR` / `XPAR_GPIO_0_DEVICE_ID` | `0x4120_0000` / 0 |
 | GPIO de dos canales | `XPAR_GPIO_0_IS_DUAL` | 1 |
 
-Ejecutar (placa en JTAG, terminal serie a 115200 abierto), en **Git Bash** desde `Vitis/`:
+Compilar y ejecutar (placa en JTAG, terminal serie a 115200 abierto):
 
 ```bash
 ./xsct.sh -eval "setws .; app build -name ramp_app"
@@ -62,16 +60,14 @@ Ejecutar (placa en JTAG, terminal serie a 115200 abierto), en **Git Bash** desde
    rampas paradas.
 2. Arma **8 descriptores RX** de 2048 bytes en el canal 1: un paquete de la rampa son 512
    palabras de 32 bits (`PKT_WORDS` del VHDL).
-3. **Después** arranca la rampa 1 con periodo 100 (una muestra cada 1 µs = 1 Msps): escribe
-   `0x00640001` en el GPIO (periodo 100 = `0x64` en `[31:16]`, enable en el bit 0).
+3. **Después** arranca la rampa 1 con periodo 100 (1 Msps): escribe `0x00640001` en el GPIO
+   (periodo `0x64` en `[31:16]`, enable en el bit 0). Los datos de un ADC no esperan: si la rampa
+   arrancara antes que los descriptores, sus primeros paquetes se perderían.
 4. Espera por polling a que los 8 descriptores se completen, sin imprimir nada mientras tanto
-   (una línea de UART a 115200 tarda ~7 ms, más que toda la transferencia), y apunta el tiempo.
+   (una línea de UART tarda ~6 ms, más que toda la transferencia), y apunta el tiempo.
 5. Lee el contador `overflow` de la rampa y la para.
 6. Imprime cada descriptor (bytes, estado, `TID`, `TDEST`, `TUSER`) y revisa los datos: las
    4096 palabras deben ser `0x1000_0000`, `0x1000_0001`, … `0x1000_0FFF`, sin un solo salto.
-
-El orden de 2 y 3 importa: los datos de un ADC no esperan. Si la rampa arranca antes de que haya
-descriptores, las primeras muestras se acumulan en la FIFO y, si tarda, se pierden.
 
 ### El código
 
@@ -410,22 +406,18 @@ static void print_regs(XMcdma *dma)
 }
 ```
 
-Lo nuevo respecto a la iteración 1, en pocas palabras:
+Lo nuevo respecto a la iteración 1:
 
 - **`xgpio.h`**: `XGpio_Initialize`, `XGpio_DiscreteWrite(&Gpio, 1, ctrl)` y
-  `XGpio_DiscreteRead(&Gpio, 2)`. El sentido de cada canal ya lo fija el hardware (todo salida /
-  todo entrada), así que no hace falta `XGpio_SetDataDirection`.
+  `XGpio_DiscreteRead(&Gpio, 2)`. El sentido de cada canal ya lo fija el hardware, así que no hace
+  falta `XGpio_SetDataDirection`.
 - **`CTRL_WORD(en, per)`** arma el registro de control de la guía 5.
-- **Comprobación de datos** por continuidad: no se compara contra un buffer TX (no lo hay), sino
-  que cada palabra debe ser la anterior + 1. Una palabra que no lleva el canal en `[31:28]` (por
-  ejemplo `0xDEADBEEF`, la marca con la que se llenó el buffer) es una palabra que el DMA nunca
-  escribió.
+- **Comprobación por continuidad**: no hay buffer TX con qué comparar; cada palabra debe ser la
+  anterior + 1. Una palabra sin el canal en `[31:28]` (por ejemplo `0xDEADBEEF`, el relleno inicial
+  del buffer) es una palabra que el DMA nunca escribió.
 - **`TUSER` = número de paquete** de la rampa: el descriptor *i* debe traer el paquete *i*.
 
 ### Salida en la placa
-
-Esta es la salida real (mi primera versión de la salida esperada tenía dos errores, corregidos
-abajo: el `status` impreso y el orden de la línea del `overflow`).
 
 ```
 === Iteration 2, stage 1: PL ramp -> S2MM ch1 (polling) ===
@@ -451,83 +443,20 @@ PASS: 8 packets of 2048 bytes from ramp 1, no sample lost
 
 Cómo leerla:
 
-- **`status 0x8C000000`**: Cmplt (bit 31) + RXSOF (27) + RXEOF (26). El código imprime
-  `sts & XMCDMA_BD_STS_ALL_MASK`, y esa máscara es `0xFC000000`: deja fuera los bytes (por eso
-  los bytes van aparte, con `GetActualLength`). Es lo mismo que salía en la iteración 1. Cada
-  paquete de la rampa cayó entero en un descriptor (SOF y EOF en el mismo).
-- **El orden de las líneas**: `wait_rx` imprime los descriptores antes de volver, y el `overflow`
-  se lee después.
-- **4107 µs, y la rampa sola son 4096 µs**: el tiempo lo pone la rampa, no el DMA. Los 11 µs
-  de más son la latencia del último paquete: la FIFO en modo paquete lo retiene hasta ver su
-  `TLAST` (512 ciclos = 5 µs para reenviarlo) y el S2MM lo escribe en la DDR.
+- **`status 0x8C000000`**: Cmplt (bit 31) + RXSOF (27) + RXEOF (26): cada paquete cayó entero en
+  un descriptor. `XMCDMA_BD_STS_ALL_MASK` (`0xFC000000`) deja fuera los bytes; por eso van aparte,
+  con `GetActualLength`.
+- **4107 µs, y la rampa sola son 4096 µs**: el tiempo lo pone la rampa. Los 11 µs de más son la
+  latencia del último paquete: la FIFO en modo paquete lo retiene hasta su `TLAST` y lo reenvía en
+  512 ciclos (5 µs), y el S2MM lo escribe en la DDR.
 - **`overflow 0`** y **0 gaps**: a 4 MB/s sobra todo.
-- **`CSR 0x00000002`**: Idle (bit 1). **`CHEN 0x1`**: solo el canal 1, como tras el reset.
-- **`ch1 SR 0x00010131`**: frente al `0x00010121` de la iteración 1 aparece el bit 4 (`0x10`),
-  que es **`XMCDMA_IRQ_PKTDROP_MASK`**: el S2MM **descartó paquetes**. Cuando se acabaron los 8
-  descriptores la rampa siguió mandando paquetes (la paramos ~60 ms después, tras imprimir), y
-  el canal 1 ya no tenía dónde ponerlos. En el HDL del IP (`axi_mcdma_s2mm_tdest`), al empezar
-  cada paquete el S2MM mira su canal (por `TDEST`): si no está habilitado, está sin descriptores
-  (*idle*) o el DMA está parado, el paquete **se descarta** y suma 1 a un contador. Así un canal
-  sin descriptores no bloquea a los demás. El experimento B lo cuenta.
-- Los canales 2..4 siguen en sus valores de reset (`CR 0x00010100`, `SR 0x00010101`, los mismos
-  que vimos desde PYNQ).
-
-### Experimento A: la rampa a toda velocidad
-
-Cambia el periodo a 1 (una muestra por ciclo de 100 MHz = **400 MB/s**, el máximo del stream de
-32 bits):
-
-```c
-#define RAMP_PERIOD        1             /* 1 x 10 ns = 100 Msample/s   */
-```
-
-Ahora el tiempo de la rampa sola son 41 µs para los 16 KB. La pregunta es si el S2MM escribe en
-la DDR a 400 MB/s sostenidos. En la iteración 1 medimos ~306 MB/s, pero con HP0 leyendo (MM2S) y
-escribiendo (S2MM) a la vez; ahora solo escribe. Mira tres cosas:
-
-- el tiempo total frente a 41 µs;
-- `overflow` y los *gaps* de `check_data` (deberían coincidir, como en la simulación);
-- si hay gaps, en qué palabras aparecen: al principio el DMA tiene los descriptores ya leídos, y
-  la FIFO aguanta 4 paquetes.
-
-**Resultado en la placa (periodo 1):**
-
-```
-ramp 1 overflow counter: 255
-8 packets in 98 us (ramp alone: 40 us at 10 ns per sample)
-first words: 0x10000000 0x10000001 0x10000002 ... last 0x100010BB
-  word 3953: sample 3970, expected 3953 (17 lost)
-  word 3969: sample 4005, expected 3986 (19 lost)
-  word 3981: sample 4018, expected 4017 (1 lost)
-  word 3985: sample 4040, expected 4022 (18 lost)
-  word 4001: sample 4094, expected 4056 (38 lost)
-  word 4017: sample 4129, expected 4110 (19 lost)
-  ...
-check_data ch1: 4096 words, 0 foreign, 10 gaps, 188 samples lost
-```
-
-Los descriptores siguen perfectos (8 × 2048 bytes, `TUSER` 0..7): la rampa nunca rompe un
-paquete, solo salta muestras dentro de él, igual que un ADC. Las cuentas cuadran:
-`0x10BB` = 4283 = 4095 + 188, y `overflow` saturó en 255 (≥ 188; siguió contando después).
-
-Lo que dicen los números:
-
-- **El S2MM escribió a ~170–190 MB/s**, no a 400. Tres medidas independientes coinciden:
-  - tiempo: 16 KB en 98 µs ≈ **167 MB/s**;
-  - primera pérdida en la palabra 3953: la FIFO (2048) se llena cuando la rampa le saca
-    2048 palabras de ventaja; 2048 / (1 − r) = 3953 → el DMA drena r ≈ 0,48 palabras por ciclo
-    ≈ **193 MB/s**;
-  - el patrón: **16 palabras pasan, ~19 se pierden**, una y otra vez → 16 / 35 ≈ 0,46 ≈
-    **183 MB/s**.
-- **16 palabras = una ráfaga AXI** (*Max Burst Size* 16 × 4 bytes = 64 B). El S2MM acepta una
-  ráfaga y tarda ~35 ciclos (350 ns) en poder aceptar la siguiente: escribe en la DDR de a una
-  ráfaga por vez.
-- **En la iteración 1 el S2MM escribía a ~306 MB/s**, y eso con el MM2S leyendo a la vez por el
-  mismo HP0. La diferencia de hardware está en el camino a HP0: allí iba por un interconnect
-  propio (`axi_mem_intercon`, 3 esclavos → 1 maestro); aquí, la automatización lo metió en el
-  mismo crossbar 3×3 que los registros (`ps7_0_axi_periph`, paso 11 de la guía 5). Es la
-  sospecha principal, pero **no está demostrada**: para saberlo hay que separar el camino y
-  repetir este experimento.
+- **`CSR 0x00000002`**: Idle. **`CHEN 0x1`**: solo el canal 1, como tras el reset.
+- **`ch1 SR 0x00010131`**: el bit 4 (`0x10`) es **`XMCDMA_IRQ_PKTDROP_MASK`**: el S2MM **descartó
+  paquetes**. Tras los 8 descriptores la rampa siguió mandando, y el canal 1 ya no tenía dónde
+  ponerlos. En el HDL del IP (`axi_mcdma_s2mm_tdest`), al empezar cada paquete el S2MM mira su
+  canal: si está deshabilitado, sin descriptores o con el DMA parado, **descarta el paquete** y
+  suma 1 a un contador. El experimento B lo cuenta.
+- Los canales 2..4 siguen en sus valores de reset (`CR 0x00010100`, `SR 0x00010101`).
 
 ### Experimento B: ¿dónde fueron los paquetes 9, 10, 11…?
 
@@ -538,7 +467,7 @@ El S2MM tiene dos contadores de paquetes descartados (`xmcdma_hw.h`):
 | `XMCDMA_CPKTDROP_OFFSET` | `0x14` | todos los canales |
 | `XMCDMA_PKTDROP_OFFSET` | `0x58 + (n − 1) · 0x40` | el canal *n* (junto a su CR `0x40` y SR `0x44`) |
 
-Con `RAMP_PERIOD` 100, en `main`, paso 6, **reemplaza** la línea
+En `main`, paso 6, **reemplaza** la línea
 
 ```c
     xil_printf("ramp %d overflow counter: %d\r\n", RAMP_CH, (int)ramp_overflow(RAMP_CH));
@@ -561,170 +490,44 @@ por este bloque (lee los contadores **antes** de parar la rampa):
     }
 ```
 
-Predicción: entre el arranque y esta línea pasan ~60 ms, casi todo imprimiendo las líneas de los
-descriptores por la UART. A un paquete cada 512 µs son ~115 paquetes, y solo 8 tenían
-descriptor: **~107 descartados**, y aun así **`overflow 0`**: la rampa nunca notó nada, porque el
-S2MM siguió aceptando el stream (y tirándolo).
-
-#### Salida en la placa
+Salida en la placa (periodo 100; el resto, igual que arriba):
 
 ```
 RX ch1: 8/8 descriptors completed, 0 wrong
 after 50344 us: ramp 1 overflow 0, packets dropped by S2MM: ch1 90, total 90
 8 packets in 4107 us (ramp alone: 4096 us at 1000 ns per sample)
-S2MM: CCR 0x00010101 CSR 0x00000002 CHEN 0x00000001 ERR 0x00000000
-ch1: S2MM CR 0x00010101 SR 0x00010131
+...
 check_data ch1: 4096 words, 0 foreign, 0 gaps, 0 samples lost
 PASS: 8 packets of 2048 bytes from ramp 1, no sample lost
 ```
 
-- **La cuenta cierra exacta.** En 50 344 µs la rampa terminó ⌊50 344 / 512⌋ = **98 paquetes**
-  (el 99 iba por la mitad y aún no cuenta): 8 con descriptor + **90 descartados**. La predicción
-  decía ~60 ms y ~107; el tiempo hasta la línea fue menor, pero la relación es la esperada.
-- **Total = ch1**: el contador común (`0x14`) es la suma de los de canal y solo el 1 recibió stream.
-- **`overflow 0`** con 90 paquetes tirados: la rampa no se entera. El S2MM descarta el paquete
-  entero a la velocidad del stream (no frena `TREADY`), por eso los 8 primeros siguen intactos
-  (0 gaps) y el SR conserva el bit 4 (PKTDROP) igual que en la etapa 1.
-- **Por qué 50 ms y no 60**: cada línea de la UART tardó ~5,7 ms, no 7. Otra corrida en la
-  PYNQ-Z1 con el mismo bitstream dio `after 50343 us … ch1 90, total 90`: el mismo resultado.
+- **La cuenta cierra exacta.** En 50 344 µs (casi todo imprimiendo descriptores por la UART) la
+  rampa terminó ⌊50 344 / 512⌋ = **98 paquetes**: 8 con descriptor + **90 descartados**.
+- **Total = ch1**: el contador común es la suma de los de canal, y solo el 1 recibió stream.
+- **`overflow 0`** con 90 paquetes tirados: el S2MM descarta el paquete entero a la velocidad del
+  stream, sin frenar `TREADY`, así que la rampa no se entera.
 
-Esto cambia la etapa 3: si el PS no re-arma descriptores a tiempo, lo que se pierde son
-**paquetes enteros** (contador de *packet drop*), no muestras sueltas. El `overflow` de la rampa
-solo mide si el ancho de banda hacia la DDR alcanza. Y como `TUSER` lleva el número de paquete,
-un salto en `TUSER` entre dos descriptores dice **cuántos** paquetes se perdieron y **cuáles**.
+Esto cambia la etapa 3: si el PS no re-arma descriptores a tiempo, se pierden **paquetes enteros**
+(contador de *packet drop*), no muestras sueltas, y un salto en `TUSER` entre dos descriptores dice
+**cuántos** y **cuáles**. El `overflow` de la rampa solo mide si el ancho de banda alcanza.
 
-### Experimento A': repetir A con HP0 separado
+### Experimento A: la rampa a toda velocidad
 
-Requiere el hardware de la [sección 5.7](05_rampas_pl.md#57-separar-el-camino-a-hp0-por-qué-el-s2mm-va-a-180-mbs)
-(S2MM y SG con su propio interconnect hacia HP0). El código es **el mismo** del experimento A:
-solo cambia el bitstream.
+Con el bloque del experimento B puesto, cambia el periodo a 1 (una muestra por ciclo = **400
+MB/s**, el máximo del stream de 32 bits):
 
-1. Regenera la plataforma con el XSA nuevo (en **Git Bash**, desde `Vitis/`):
+```c
+#define RAMP_PERIOD        1             /* 1 x 10 ns = 100 Msample/s   */
+```
 
-   ```bash
-   rm -rf mcdma_ramp_platform
-   ./xsct.sh platform.tcl ramp
-   ./xsct.sh app.tcl ramp
-   ```
+La rampa sola tarda 41 µs en sacar los 16 KB. La pregunta es si el S2MM los escribe en la DDR a ese
+ritmo. Basta con que drene la mitad (r ≥ 0,5 palabras/ciclo): la FIFO aguanta 2048 palabras de
+ventaja, y la primera pérdida llegaría en la palabra 2048 / (1 − r) ≥ 4096.
 
-   Borrar la carpeta es importante: `run.tcl` programa el primer `.bit` que encuentra en
-   `mcdma_ramp_platform/hw`, y el nombre del `.bit` lleva la versión.
-
-2. En `main.c`, el periodo a 1, igual que en el experimento A (el bloque del experimento B puede
-   quedarse; con periodo 1 contará muchos más paquetes descartados, y no importa):
-
-   ```c
-   #define RAMP_PERIOD        1             /* 1 x 10 ns = 100 Msample/s   */
-   ```
-
-3. Compila y ejecuta:
-
-   ```bash
-   ./xsct.sh -eval "setws .; app build -name ramp_app"
-   ./xsct.sh run.tcl ramp
-   ```
-
-   Comprueba en la primera línea de `run.tcl` que el `Bitstream:` es el de la versión nueva.
-
-**Predicción.** Sea *r* la fracción de palabras por ciclo que el DMA logra escribir (antes,
-r ≈ 0,48). La rampa produce 1 palabra por ciclo y la FIFO aguanta 2048 de ventaja: la primera
-pérdida llega en la palabra 2048 / (1 − r), y si eso pasa de 4096 (r ≥ 0,5) **no se pierde
-nada**. Entonces:
-
-| Si el culpable era… | r | Tiempo de 8 × 2 KB | Pérdidas |
-|---|---|---|---|
-| el crossbar compartido (S2MM como en la iteración 1, ~306 MB/s) | ~0,77 | 4096 / 0,77 ≈ **53 µs** | **0**, overflow 0 |
-| otra cosa (nada cambia) | ~0,48 | ~98 µs, como antes | desde la palabra ~3953 |
-
-Un valor intermedio también dice algo: el tiempo da *r* (r ≈ 41 µs / tiempo medido) y la primera
-pérdida lo confirma. Como basta r ≥ 0,5 para no perder nada, **la medida buena es el tiempo**, no
-las pérdidas.
-
-Si nada cambia, la sospecha siguiente es el propio S2MM: ráfagas de 16 × 32 bits (64 B) y cuántas
-escrituras deja pendientes a la vez; eso se ve en su configuración y en el HDL del IP.
-
-#### Resultado en la placa (`mcdma_ramp-v0.0.1-4E5897B`, periodo 1)
+Salida en la placa:
 
 ```
 GPIO at 0x41200000: ctrl 0x00010000, overflow counters 0x00000000
-RX ch1: 8/8 descriptors completed, 0 wrong              (TUSER 0..7, status 0x8C000000)
-after 50343 us: ramp 1 overflow 255, packets dropped by S2MM: ch1 4908, total 4908
-8 packets in 88 us (ramp alone: 40 us at 10 ns per sample)
-first words: 0x10000000 0x10000001 0x10000002 ... last 0x100011FD
-  word 3586: sample 3587, expected 3586 (1 lost)
-  word 3587: sample 3589, expected 3588 (1 lost)
-  ...                                                   (una sí, una no, hasta el final)
-check_data ch1: 4096 words, 0 foreign, 510 gaps, 510 samples lost
-```
-
-**Ni lo uno ni lo otro: 88 µs.** Pero la forma de las pérdidas cambió, y eso dice más que el tiempo
-(la causa del cambio está en la sección siguiente: no era la memoria):
-
-| | A (crossbar compartido) | A' (HP0 separado) |
-|---|---|---|
-| Tiempo de 8 × 2 KB | 98 µs | 88 µs |
-| Primera pérdida | palabra 3953 | palabra 3586 |
-| Patrón | **16 pasan, ~19 se pierden** (a ráfagas) | **una pasa, una se pierde** (parejo) |
-| Ritmo sostenido de salida de la FIFO | ~0,46 palabras/ciclo (~183 MB/s) | **0,50 exacto (200 MB/s)** |
-| Muestras perdidas | 188 | 510 (`0x11FD` = 4095 + 510) |
-
-- **Antes**, el límite estaba del lado de la memoria: el S2MM aceptaba una ráfaga de 16 palabras
-  y esperaba ~35 ciclos. Por eso las pérdidas iban a bloques.
-- **Ahora** el límite es **exactamente 1 palabra cada 2 ciclos**, sin ráfagas. Ese ritmo parejo
-  no tiene forma de memoria (la DDR escribe a ráfagas): viene de algún bloque del stream.
-- **La prueba está en el contador de descartes.** Cuando se acaban los descriptores, el S2MM ya no
-  escribe en la DDR: solo tira paquetes. Si el stream fuera a 1 palabra/ciclo, en 50 343 µs habrían
-  pasado 9833 paquetes de 512 palabras; a 0,5, **4916**. Menos los 8 recibidos: **4908**, justo lo
-  que marca el contador. Sin tocar la memoria, el stream sigue a medio ritmo.
-- **¿Dónde está el ½?** No en la rampa: las primeras ~3586 palabras entraron a la FIFO a 1 por
-  ciclo, sin pérdidas. Lo simulamos (abajo) y **es el switch**.
-
-#### El ½ es el switch: se desconfiguró al editar el BD
-
-Con `./sim/run_tb_axis_chain.sh` (en **Git Bash**, ~1 min; ver [`sim/`](../sim)) se simula la
-cadena rampa (periodo 1) → FIFO 2048 en modo paquete → switch 4:1 → sumidero siempre listo, con los
-IP reales de Vivado configurados como en el BD. Dos corridas, cambiando solo el arbitraje del switch:
-
-| Arbitraje del switch | Palabras/ciclo a la salida | Huecos en la rampa | Overflow |
-|---|---|---|---|
-| *Arbitrate on TLAST* = Yes, *Max transfers* = 0 (lo que pide la guía) | **0,998** | 0 | 0 |
-| *Arbitrate on TLAST* = No, *Max transfers* = 1 (valor por defecto del IP) | **0,500** | 8656 | 255 |
-
-Arbitrando en cada palabra, el switch gasta un ciclo en re-arbitrar tras cada transferencia,
-aunque solo haya una entrada con datos: **1 palabra de cada 2**, el mismo ritmo exacto de la placa.
-Y el `.bd` dice cuál tenía el bitstream de A': en el commit `6aab0c7` (separar HP0) el switch pasó de
-`ARB_ON_TLAST 1 / ARB_ON_MAX_XFERS 0` a **`0 / 1`**. Editar el BD lo devolvió a sus valores por
-defecto, y en la revisión del `.bd` miré el interconnect, no el switch. Además de bajar el caudal a
-la mitad, así **mezclaría palabras de varias rampas** en la etapa 2.
-
-Consecuencias:
-
-- **A' no mide lo que queríamos.** Cambió dos cosas a la vez: HP0 separado y switch a medio ritmo.
-  La pregunta "¿era el crossbar compartido?" **sigue abierta**; lo que el ½ tapaba se verá al
-  arreglar el switch.
-- La FIFO en modo paquete **no** limita: con el switch bien, la cadena da 1 palabra por ciclo.
-- Siguiente: arreglar el switch ([`05_rampas_pl.md` §5.7, paso 23](05_rampas_pl.md#paso-23--volver-a-configurar-el-arbitraje-del-switch)),
-  bitstream nuevo y repetir con el mismo código: **experimento A''**.
-
-### Experimento A'': HP0 separado y el switch bien
-
-Mismo `main.c` que A' (periodo 1), con el bitstream del paso 23. Pasos de A' (borrar
-`mcdma_ramp_platform`, `platform.tcl`, `app.tcl`, build, `run.tcl`). Predicción, ahora sin el ½:
-
-| Si el límite de A era… | Tiempo de 8 × 2 KB | Pérdidas |
-|---|---|---|
-| …el crossbar compartido (ya no está) | ~53 µs (r ≈ 0,77, como la iteración 1) | 0 |
-| …otra cosa del lado de la memoria | ~98 µs, como A | ~188, a ráfagas 16/19 |
-
-Dato del IP generado por si sale lo segundo: el crossbar de `axi_mem_intercon` (64 bits, SAMD)
-acepta solo **2 escrituras pendientes** por esclavo (`S00/S01_WRITE_ACCEPTANCE = 2`).
-
-#### Resultado en la placa (`mcdma_ramp-v0.0.0-962B830-dirty`, periodo 1)
-
-`-dirty` solo por la fecha del wrapper, que Vivado regeneró en el build (commit `748991c`). El
-hardware es el del commit `962b830`.
-
-```
 RX ch1: 8/8 descriptors completed, 0 wrong              (TUSER 0..7, status 0x8C000000)
 after 50343 us: ramp 1 overflow 255, packets dropped by S2MM: ch1 9785, total 9785
 8 packets in 52 us (ramp alone: 40 us at 10 ns per sample)
@@ -733,41 +536,28 @@ check_data ch1: 4096 words, 0 foreign, 0 gaps, 0 samples lost
 PASS: 8 packets of 2048 bytes from ramp 1, no sample lost
 ```
 
-**Era el crossbar compartido.** Sale justo la primera fila de la predicción:
+- **52 µs y 0 muestras perdidas** (~315 MB/s, como el S2MM de la iteración 1). Los 52 µs son
+  41 µs de rampa, ~5 µs que la FIFO retiene el primer paquete y lo que tarda el S2MM en vaciarse.
+- **Los 9785 descartes** miden el stream cuando no hay descriptores: (9785 + 8) × 512 palabras en
+  50 343 µs = **0,996 palabras/ciclo**, prácticamente el máximo.
+- **El `overflow 255` no afecta a los 8 paquetes** (0 huecos). Se acumula en los 50 ms
+  siguientes: la rampa saca 1 palabra/ciclo y el stream acepta 0,996, y el contador satura en 255.
 
-| | A | A' | **A''** |
-|---|---|---|---|
-| HP0 | crossbar 3×3 compartido | interconnect propio | interconnect propio |
-| Switch | arbitra en `TLAST` | por palabra (mal) | arbitra en `TLAST` |
-| Tiempo de 8 × 2 KB | 98 µs | 88 µs | **52 µs** (~315 MB/s) |
-| Muestras perdidas | 188, a ráfagas 16/19 | 510, una sí / una no | **0** |
-| Paquetes descartados en 50 343 µs | — | 4908 (0,5 palabras/ciclo) | **9785** (0,996 palabras/ciclo) |
+**Si sale peor, el patrón de pérdidas dice la causa** (las dos nos pasaron):
 
-- **A frente a A'':** lo único que cambia es el camino a HP0. Por el crossbar 3×3, compartido con
-  GP0 y los AXI4-Lite, el S2MM escribía a ~180 MB/s. Con su propio interconnect escribe más rápido
-  que la rampa: los 8 paquetes salen sin perder una muestra. Los ~52 µs son 41 µs de rampa, más los
-  ~5 µs que la FIFO en modo paquete retiene el primer paquete (512 ciclos), más lo que el S2MM tarda
-  en vaciarse a la DDR. Es lo mismo que medía la iteración 1 (~306 MB/s).
-- **Los 9785 descartes** son el stream a ritmo completo cuando no hay descriptores: (9785 + 8) ×
-  512 palabras en 50 343 µs = **0,996 palabras/ciclo**, como la simulación (0,998). Los poquitos
-  ciclos que se pierden son los cambios de paquete en la FIFO y el switch.
-- **El `overflow 255` no es de los 8 paquetes** (0 huecos): la rampa lo cuenta en los 50 ms
-  siguientes, con el stream a 0,996 < 1, y satura en 255. Con periodo 1 no hay margen; con
-  periodo 2 (200 MB/s por rampa) sí lo hay.
-- Para la etapa 2 (4 rampas), el techo es el stream del S2MM: 400 MB/s en total. Con periodo P,
-  las cuatro juntas dan 1600/P MB/s, así que con P ≥ 4 caben.
+| Lo que ves | Causa | Arreglo |
+|---|---|---|
+| ~98 µs; desde la palabra ~3950 pasan 16 palabras y se pierden ~19, a ráfagas | S2MM y SG comparten el crossbar de los registros: el S2MM escribe a ~180 MB/s | `axi_mem_intercon` propio ([guía 5, paso 11](05_rampas_pl.md#paso-11--buses-axi-relojes-y-resets)) |
+| ~88 µs; se pierde **una muestra sí y otra no**; los descartes dan 0,5 palabras/ciclo | El switch arbitra en cada palabra (valores por defecto del IP) | Arbitrar en `TLAST` ([guía 5, paso 12](05_rampas_pl.md#paso-12--configurar-el-switch)); `./sim/run_tb_axis_chain.sh` lo reproduce |
+
+Para la etapa 2: el S2MM escribe a ~315 MB/s y las cuatro rampas juntas dan 1600/P MB/s, así que
+con **P ≥ 6** debería caber todo.
 
 ## Checklist
 
 - [x] `./xsct.sh platform.tcl ramp` y `./xsct.sh app.tcl ramp` crean `mcdma_ramp_platform` y `ramp_app`.
-- [x] Etapa 1: 8/8 descriptores, `status 0x8C000000`, `TID 1 TDEST 0`, `TUSER 0..7`.
-- [x] Etapa 1: 4096 palabras continuas, 0 gaps, overflow 0, 4107 µs (rampa sola 4096 µs).
+- [x] Etapa 1: 8/8 descriptores, `status 0x8C000000`, `TID 1 TDEST 0`, `TUSER 0..7`, 4096 palabras
+      continuas, overflow 0, 4107 µs (rampa sola 4096 µs).
 - [x] Experimento B: 90 paquetes descartados en 50 344 µs (98 hechos − 8 con descriptor), overflow 0;
-      repetido en la Z1 (50 343 µs, 90).
-- [x] Experimento A (periodo 1): 98 µs, 188 muestras perdidas desde la palabra 3953, S2MM a ~180 MB/s.
-- [x] Experimento A' (periodo 1, HP0 con interconnect propio): 88 µs, 510 pérdidas una sí / una no
-      desde la palabra 3586, 4908 paquetes descartados → el stream va a 0,5 palabras/ciclo exactas.
-- [x] El ½ del stream: simulación de la cadena → el switch arbitraba en cada palabra (0,500 frente a
-      0,998); se desconfiguró en `6aab0c7`.
-- [x] Experimento A'' (switch arreglado, HP0 separado, periodo 1): 52 µs, 0 muestras perdidas,
-      9785 descartes (0,996 palabras/ciclo) → el límite de A era el crossbar compartido.
+      repetido en la PYNQ-Z1 con el mismo resultado.
+- [x] Experimento A (periodo 1): 52 µs, 0 muestras perdidas, stream a 0,996 palabras/ciclo.

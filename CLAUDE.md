@@ -209,7 +209,11 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           **52 µs, 0 muestras perdidas**, 9785 descartes en 50 343 µs = 0,996 palabras/ciclo.
           **El límite de A era el crossbar 3×3 compartido** (~180 MB/s); con interconnect propio
           ~315 MB/s, como la iteración 1. Overflow 255 = los 50 ms de descartes (stream 0,996 < 1).
-          Siguiente: etapa 2 (4 rampas; techo 400 MB/s del stream → periodo ≥ 4).
+          Siguiente: etapa 2 (4 rampas; S2MM ~315 MB/s → periodo ≥ 6 para que quepa todo).
+    - [x] Guías 05/06 condensadas al camino directo (a pedido del usuario): el BD se describe ya con
+          `axi_mem_intercon` propio y el switch comprobado por Tcl; los experimentos quedan como B
+          (packet drop) y A (periodo 1, 52 µs). Los tropiezos (crossbar compartido, switch por
+          palabra) quedan solo como tabla de síntomas → causa en `docs/06`; la historia, aquí y en git.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
