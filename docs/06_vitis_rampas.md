@@ -9,7 +9,7 @@ programa completo que creas en `Vitis/ramp_app/src/main.c`; las siguientes son c
 |---|---|---|
 | 1 | Una rampa (canal 1) por polling: control por GPIO, continuidad, sideband, paquetes descartados, caudal | ✅ verificada en la placa |
 | 2 | Las 4 rampas a la vez: el switch reparte por `TDEST`, cada una en su canal; caudal real del S2MM | ✅ verificada en la placa |
-| 3 | Streaming continuo: anillo de descriptores re-armado en la interrupción; caudal máximo sin overflow | ✅ verificada en la placa (falta el exp. E) |
+| 3 | Streaming continuo: anillo de descriptores re-armado en la interrupción; caudal máximo sin overflow | ✅ verificada en la placa |
 
 Diferencia de fondo con la iteración 1: allí el PS decidía **cuándo** salían los datos (al
 arrancar el MM2S). Aquí los datos nacen solos en el PL a su ritmo, y el PS solo puede tener
@@ -1602,6 +1602,7 @@ int main(void)
     XMcdma_Config *cfg;
     XTime t0, now, t_end;
     u32 ovf[NUM_RAMPS + 1];
+    u32 drops[NUM_RAMPS + 1];
     u32 us, run_us, irq_us;
     int status;
     int ch;
@@ -1679,11 +1680,12 @@ int main(void)
     /* 6. Results */
     run_us = US(t_end - t0);
     for (ch = 1; ch <= NUM_RAMPS; ch++) {
+        drops[ch] = pkt_drops(&Mcdma, ch);      /* read once: reading clears it */
         irq_us = US(IrqTicks[ch]);
         xil_printf("ch%d: %d packets, %d IRQs, %d bad, %d packets missing (TUSER), "
                    "%d samples lost, ramp overflow %d, S2MM dropped %d, handler %d us\r\n",
                    ch, (int)RxPkts[ch], (int)RxIrqs[ch], (int)RxBad[ch], (int)PktJumps[ch],
-                   (int)SamplesLost[ch], (int)ovf[ch], (int)pkt_drops(&Mcdma, ch), (int)irq_us);
+                   (int)SamplesLost[ch], (int)ovf[ch], (int)drops[ch], (int)irq_us);
     }
     us = (u32)((u64)RUN_PKTS * PKT_WORDS * RAMP_PERIOD / 100U);
     xil_printf("%d x %d packets (%d KB) in %d us (ramps alone: %d us): %d MB/s\r\n",
@@ -1701,7 +1703,7 @@ int main(void)
 
     status = (done && !DmaError) ? XST_SUCCESS : XST_FAILURE;
     for (ch = 1; ch <= NUM_RAMPS; ch++) {
-        if (RxBad[ch] || PktJumps[ch] || SamplesLost[ch] || pkt_drops(&Mcdma, ch)) {
+        if (RxBad[ch] || PktJumps[ch] || SamplesLost[ch] || drops[ch]) {
             status = XST_FAILURE;
         }
     }
@@ -2004,6 +2006,7 @@ int main(void)
     XMcdma_Config *cfg;
     XTime t0, now, t_end;
     u32 ovf[NUM_RAMPS + 1];
+    u32 drops[NUM_RAMPS + 1];
     u32 us, run_us, irq_us;
     int status;
     int ch;
@@ -2081,11 +2084,12 @@ int main(void)
     /* 6. Results */
     run_us = US(t_end - t0);
     for (ch = 1; ch <= NUM_RAMPS; ch++) {
+        drops[ch] = pkt_drops(&Mcdma, ch);      /* read once: reading clears it */
         irq_us = US(IrqTicks[ch]);
         xil_printf("ch%d: %d packets, %d IRQs, %d bad, %d packets missing (TUSER), "
                    "%d samples lost, ramp overflow %d, S2MM dropped %d, handler %d us\r\n",
                    ch, (int)RxPkts[ch], (int)RxIrqs[ch], (int)RxBad[ch], (int)PktJumps[ch],
-                   (int)SamplesLost[ch], (int)ovf[ch], (int)pkt_drops(&Mcdma, ch), (int)irq_us);
+                   (int)SamplesLost[ch], (int)ovf[ch], (int)drops[ch], (int)irq_us);
     }
     us = (u32)((u64)RUN_PKTS * PKT_WORDS * RAMP_PERIOD / 100U);
     xil_printf("%d x %d packets (%d KB) in %d us (ramps alone: %d us): %d MB/s\r\n",
@@ -2103,7 +2107,7 @@ int main(void)
 
     status = (done && !DmaError) ? XST_SUCCESS : XST_FAILURE;
     for (ch = 1; ch <= NUM_RAMPS; ch++) {
-        if (RxBad[ch] || PktJumps[ch] || SamplesLost[ch] || pkt_drops(&Mcdma, ch)) {
+        if (RxBad[ch] || PktJumps[ch] || SamplesLost[ch] || drops[ch]) {
             status = XST_FAILURE;
         }
     }
@@ -2304,7 +2308,8 @@ static u32 ramp_overflow(int ch)
     return (XGpio_DiscreteRead(&Gpio, GPIO_STATUS) >> (8 * (ch - 1))) & 0xFFU;
 }
 
-/* Packets the S2MM dropped in channel ch because it had no descriptors */
+/* Packets the S2MM dropped in channel ch because it had no descriptors.
+   Reading this register clears it (the total at 0x14 is not cleared). */
 static u32 pkt_drops(XMcdma *dma, int ch)
 {
     UINTPTR rx = dma->Config.BaseAddress + XMCDMA_RX_OFFSET;
@@ -2440,6 +2445,46 @@ Con `RAMP_PERIOD` 8:
 La regla que sale de aquí: el anillo tiene que tener sitio para los paquetes que llegan mientras
 el PS atiende la interrupción, es decir, **`RING_BDS` > `COALESCE`** con margen.
 
+#### Resultado en la placa
+
+| Corrida (P = 8) | IRQs por canal | *Handler* por canal | CPU | Descartados | Resultado |
+|---|---|---|---|---|---|
+| Etapa 3 (`RING_BDS` 32, `COALESCE` 8) | 250 | ~4,2 ms | 20,6 % | 0 | PASS |
+| E1: `COALESCE` 1 | 2001 | ~7,1 ms | **34,7 %** | 0 | PASS |
+| E2: `RING_BDS` 8, `COALESCE` 8 | 250 | ~4,2 ms | 20,2 % | **ch2 1, ch4 1** | FAIL |
+
+**E1, el coste de una interrupción.** Con 8 paquetes por IRQ, el *handler* tarda ~16,9 µs; con 1,
+~3,6 µs. Si el tiempo es *fijo + n × por paquete*: **~1,9 µs por paquete** y **~1,7 µs fijos por
+interrupción**. Esto solo cuenta lo que pasa dentro de `rx_done`. La entrada a la excepción, el
+despacho del GIC y la lectura/borrado del SR en `XMcdma_ChanIntrHandler` no se miden, así que el
+coste real de cada interrupción es algo mayor. El *coalescing* 8 reparte ese coste fijo y ahorra
+~14 puntos de CPU.
+
+**E2, el anillo vacío.** Con `RING_BDS` = `COALESCE`, la interrupción llega con el anillo vacío.
+Casi siempre el *handler* devuelve los descriptores antes del siguiente paquete (~41 µs), pero en
+2000 vueltas falló **una vez en ch2 y otra en ch4**. Seguramente fue cuando las interrupciones de
+varios canales se acumularon y a esos canales les tocó esperar. Lo importante es que las tres
+cuentas coinciden:
+
+```
+ch2: 2000 packets, 250 IRQs, 0 bad, 1 packets missing (TUSER), 512 samples lost, ramp overflow 0, S2MM dropped 1, ...
+ch4: 2000 packets, 250 IRQs, 0 bad, 1 packets missing (TUSER), 512 samples lost, ramp overflow 0, S2MM dropped 1, ...
+S2MM: ... dropped 2
+```
+
+Hay 1 salto de `TUSER`, el contador del S2MM marca 1, se perdieron 512 muestras (justo un paquete)
+y `overflow` es 0: el ancho de banda sobraba y faltó un descriptor. Con `RING_BDS` 32 no pasa:
+quedan 24 descriptores libres mientras el PS atiende la interrupción.
+
+**Sorpresa: el contador de descartes de cada canal se borra al leerlo.** En la línea de cada canal
+`S2MM dropped` dice 1, y justo después `print_regs` dice 0 para el mismo canal, mientras el total
+dice 2. En el HDL del IP (`axi_mcdma_v1_1`), el contador de canal se pone a cero con la señal de
+lectura de su registro (`ch_pkt_rst(I) <= axi2ip_rdce(S2MM_CH1_LOW_INDEX + 16*I + 6)`, el registro
+0x58 del canal). El total (0x14) solo se borra con el reset. Por eso el código de la etapa 3 (ya
+corregido arriba) **lee cada contador una sola vez** y guarda el valor en `drops[]`. La primera
+versión lo volvía a leer en la comprobación final y ahí siempre veía 0. En esta corrida no cambió
+nada, porque `TUSER` ya marcaba el fallo, pero la comprobación estaba mal.
+
 ## Checklist
 
 - [x] `./xsct.sh platform.tcl ramp` y `./xsct.sh app.tcl ramp` crean `mcdma_ramp_platform` y `ramp_app`.
@@ -2456,4 +2501,6 @@ el PS atiende la interrupción, es decir, **`RING_BDS` > `COALESCE`** con margen
       CPU en los handlers 20,6 % (~2,1 µs por paquete).
 - [x] Experimento D: P = 6 y 5 PASS; P = 4 → 354 MB/s sostenidos, 11 % de muestras perdidas dentro
       de los paquetes, 0 paquetes descartados; CPU ~2,1 µs por paquete.
-- [ ] Experimento E: `COALESCE` 1 (coste de CPU) y `RING_BDS` = `COALESCE` (paquetes descartados).
+- [x] Experimento E: `COALESCE` 1 → 34,7 % de CPU (~1,7 µs fijos por IRQ + ~1,9 µs por paquete);
+      `RING_BDS` = `COALESCE` → 1 descarte en ch2 y ch4 (TUSER = contador = 512 muestras).
+      El contador de descartes por canal se borra al leerlo.

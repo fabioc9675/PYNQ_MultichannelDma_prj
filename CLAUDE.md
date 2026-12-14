@@ -243,7 +243,14 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           previsto: **S2MM sostenido 354 MB/s** (0,885 palabras/ciclo; el 336 del exp. C incluía el
           arranque), 11 % de muestras perdidas dentro de los paquetes (= 1 − 354/400), 0 descartados.
           Handlers ~17 ms en todas (~2,1 µs/paquete): 20,6 → 36,9 % al acortarse la corrida.
-          Conclusión: 4 rampas caben sin pérdidas con P ≥ 5. Falta exp. E.
+          Conclusión: 4 rampas caben sin pérdidas con P ≥ 5.
+    - [x] Exp. E (P = 8): COALESCE 1 → 2001 IRQs/canal, CPU 34,7 % (dentro de `rx_done`: ~1,7 µs fijos
+          por IRQ + ~1,9 µs por paquete; no mide la entrada a la excepción ni el GIC). RING_BDS 8 =
+          COALESCE 8 → 1 paquete descartado en ch2 y ch4 de 2000: salto de TUSER = contador HW = 512
+          muestras, overflow 0. **El contador PKTDROP por canal (0x58+(n−1)·0x40) se borra al leerlo**
+          (HDL: `ch_pkt_rst(I) <= axi2ip_rdce(S2MM_CH1_LOW_INDEX+16*I+6)`); el total 0x14 no. El
+          código de la etapa 3 lo leía dos veces: corregido en la guía (`drops[]`, una lectura).
+          **Etapas Vitis de la iteración 2 cerradas.**
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
