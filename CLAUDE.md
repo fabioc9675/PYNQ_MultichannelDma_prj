@@ -163,6 +163,8 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           servidor de Vitis (`eclipse.exe`) se cuelga (`Invalid Workspace`, export de la plataforma
           a medias): se compila con `arm-none-eabi-gcc` contra el BSP (`Vitis/README.md`) y
           `run.tcl` lee de `<plataforma>/hw/`.
+    - [x] Exp. B (Z1): tras 50 343 µs, PKTDROP ch1 = CPKTDROP = **90** = 98 paquetes completos − 8
+          con descriptor; overflow 0. Lo que se pierde sin descriptores son paquetes enteros.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de

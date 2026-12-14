@@ -563,6 +563,17 @@ descriptores por la UART. A un paquete cada 512 µs son ~115 paquetes, y solo 8 
 descriptor: **~107 descartados**, y aun así **`overflow 0`**: la rampa nunca notó nada, porque el
 S2MM siguió aceptando el stream (y tirándolo).
 
+**Resultado en la placa** (PYNQ-Z1, mismo bitstream; el resto de la salida igual que la etapa 1):
+
+```
+after 50343 us: ramp 1 overflow 0, packets dropped by S2MM: ch1 90, total 90
+```
+
+Cada línea de la UART tardó ~5,7 ms (no 7), así que pasaron 50 ms en vez de 60. La cuenta es
+exacta: 50 343 / 512 = 98,3 → **98 paquetes completos** (el que iba a medias aún no tiene TLAST),
+8 con descriptor y **90 descartados**; `ch1` = `total` porque solo hay una rampa. `overflow 0`: la
+FIFO en modo paquete entrega cada paquete al completarlo y el S2MM lo acepta y lo tira al momento.
+
 Esto cambia la etapa 3: si el PS no re-arma descriptores a tiempo, lo que se pierde son
 **paquetes enteros** (contador de *packet drop*), no muestras sueltas. El `overflow` de la rampa
 solo mide si el ancho de banda hacia la DDR alcanza.
@@ -572,5 +583,5 @@ solo mide si el ancho de banda hacia la DDR alcanza.
 - [x] `xsct.bat platform.tcl ramp` y `xsct.bat app.tcl ramp` crean `mcdma_ramp_platform` y `ramp_app`.
 - [x] Etapa 1: 8/8 descriptores, `status 0x8C000000`, `TID 1 TDEST 0`, `TUSER 0..7`.
 - [x] Etapa 1: 4096 palabras continuas, 0 gaps, overflow 0, 4107 µs (rampa sola 4096 µs).
-- [ ] Experimento B: paquetes descartados por el S2MM contados.
+- [x] Experimento B: 50 343 µs → 98 paquetes, 8 recibidos, **90 descartados** (ch1 = total), overflow 0.
 - [x] Experimento A (periodo 1): 98 µs, 188 muestras perdidas desde la palabra 3953, S2MM a ~180 MB/s.
