@@ -123,7 +123,7 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         2,6 ms de latencia de Python (MMIO + invalidate) para 8 KB.
   - [x] Etapa 3 PYNQ celda 6 (4 canales) verificada; cada `invalidate()`+lectura cuesta ~250 µs (resolución del polling).
   - [x] Celda 7 (WRR peso 4, 16×64 KB/canal): ch1 termina en 5,3 ms de 15,3; 273 MB/s con polling.
-- [ ] **Iteración 2 (en curso):** rampas generadas en el PL → S2MM → PS. Guía `docs/05_rampas_pl.md`.
+- [x] **Iteración 2 (cerrada):** rampas generadas en el PL → S2MM → PS. Guía `docs/05_rampas_pl.md`.
       Intento previo del usuario (`C:\GitHub\mcdma_linux_test`): `axis_ramp.vhd` nunca bajaba
       `tlast_reg` y tenía `TVALID` fijo a 1. Diseño acordado:
       - Proyecto Hog **nuevo** `Top/mcdma_ramp` (BD `mcdma_ramp_bd`, XSA
@@ -149,7 +149,7 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         aceptado; el High TDEST quedó en 0 la primera vez, corregido). Build
         `mcdma_ramp-v0.0.0-23357BA-dirty` (dirty solo por la fecha del wrapper que la GUI regeneró
         tras el commit; el usuario decidió usarlo): WNS +0.268 ns, 12.4 % LUT, 18.5 BRAM.
-  - [ ] Vitis (`docs/06_vitis_rampas.md`, app `ramp_app`; `platform.tcl`/`app.tcl`/`run.tcl`
+  - [x] Vitis (`docs/06_vitis_rampas.md`, app `ramp_app`; `platform.tcl`/`app.tcl`/`run.tcl`
         con argumento `ramp`): etapa 1 escrita (1 rampa, polling, periodo 100, 8×2 KB), compilada
         con el BSP del XSA nuevo y el flujo de scripts probado en copia aislada.
     - [x] Etapa 1 verificada en la placa: 8/8, status impreso `0x8C000000` (`STS_ALL_MASK` =
@@ -175,7 +175,7 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           sigue documentado; `run.tcl` lee de `<plataforma>/hw/`.
     - [x] Exp. B repetido en la Z1 (otra corrida): 50 343 µs, PKTDROP ch1 = CPKTDROP = **90**,
           overflow 0. Igual que la entrada de arriba.
-    - [ ] **Separar HP0 (opción A, acordada):** mismo proyecto `mcdma_ramp`, el usuario edita el BD
+    - [x] **Separar HP0 (opción A, acordada):** mismo proyecto `mcdma_ramp`, el usuario edita el BD
           con `docs/05` §5.7 (pasos 16–22): `ps7_0_axi_periph` 3×3 → 1×2 (GP0 → GPIO, MCDMA) y
           `axi_mem_intercon` nuevo 2×1 (S00 = S2MM, S01 = SG → HP0), relojes FCLK0 y resets
           `peripheral_aresetn` como en la iteración 1; direcciones iguales. Los `.bd` confirman que el
@@ -251,14 +251,14 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           (HDL: `ch_pkt_rst(I) <= axi2ip_rdce(S2MM_CH1_LOW_INDEX+16*I+6)`); el total 0x14 no. El
           código de la etapa 3 lo leía dos veces: corregido en la guía (`drops[]`, una lectura).
           **Etapas Vitis de la iteración 2 cerradas.**
-  - [ ] PYNQ (`docs/07_pynq_rampas.md`, notebook `PYNQ/mcdma_ramp.ipynb`; `./PYNQ/get_overlay.sh ramp`
+  - [x] PYNQ (`docs/07_pynq_rampas.md`, notebook `PYNQ/mcdma_ramp.ipynb`; `./PYNQ/get_overlay.sh ramp`
         → `Products/pynq/mcdma_ramp.bit/.hwh`): capturas, no streaming (sin IRQ y ~250 µs por
         `invalidate()`): `capture(chans, num_pkts, period)` arma N BDs por canal (TAILDESC = último),
         arranca las rampas con una escritura del GPIO, polling, para y revisa; `plot_ramps` dibuja
         valor y `valor − índice` (pérdidas acumuladas). Reset por el CCR S2MM (0x500: no hay MM2S).
         Etapas: registros → 1 rampa P=100 ×8 → 4 rampas P=8 ×64 → P=4 (pérdidas, escalera).
         Probado contra un modelo simulado (venv en el scratchpad). El notebook del usuario se
-        guarda en **`Products/pynq/mcdma_ramp.ipynb`** (no en `PYNQ/`).
+        guarda en **`PYNQ/mcdma_ramp.ipynb`** (el usuario lo movió ahí, junto a `mcdma.ipynb`).
     - [x] Placa (PYNQ 3.0.1): celda 2 idéntica a lo predicho (CCR 0x00010100, Halted, CHEN 0x1,
           CR 0x00010100, SR 0x00010101, overflow 0). Etapa 2 PASS: 8/8, `0x8C000800`, TUSER 0..7,
           muestras 0..4095 continuas, SR 0x00010131, CSR Idle, gráfica correcta. Pero **22 445 µs y
@@ -275,8 +275,9 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           ~11 500–14 000 (yo dije "~4 paquetes": mal; la FIFO de 2048 se llena con el déficit, ~16 % a
           ~336 MB/s de arranque → ~12 800 palabras), pendiente 10,2 % → ~359 MB/s. El zoom del
           paquete 20 salió plano por eso; la guía ahora hace zoom en el paquete 50.
-    - [ ] **Siguiente:** zoom en el paquete 50 (opcional, un escalón de ~58 muestras al principio del
-          paquete) y cerrar la iteración 2. Luego, iteración 3.
+    - [x] Zoom en el paquete 50: escalón de ~60 muestras en la palabra 25 602–25 603 (`512·50 + 2..3`)
+          en los 4 canales, plano antes y después: las pérdidas van en bloque al principio de cada
+          paquete. Repetición estable: 2142/2286/2430/2574 (+144). **Iteración 2 cerrada** (Vitis y PYNQ).
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de

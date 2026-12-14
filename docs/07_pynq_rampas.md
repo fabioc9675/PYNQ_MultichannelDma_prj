@@ -38,7 +38,7 @@ scp Products/pynq/mcdma_ramp.bit Products/pynq/mcdma_ramp.hwh xilinx@pynq:~/jupy
 
 En Jupyter (`http://pynq:9090`), entra a `mcdma` y crea un notebook nuevo de Python 3:
 **`mcdma_ramp.ipynb`**. Cada bloque de código es una celda. Para versionarlo, descárgalo
-(*File → Download*) a `Products/pynq/mcdma_ramp.ipynb`, junto al overlay.
+(*File → Download*) a `PYNQ/mcdma_ramp.ipynb`, junto al de la iteración 1.
 
 > **Sobre las salidas esperadas.** Las celdas se probaron en el PC contra un **modelo simulado**
 > del MCDMA, del GPIO y de las rampas. El modelo comprueba la lógica: direcciones, descriptores,
@@ -467,6 +467,16 @@ FAIL: 4 channel(s)
 plot_ramps(r, 4, first=50 * PKT_WORDS - 20, count=100)   # around the start of packet 50
 ```
 
+En la placa (repitiendo la celda 7 con este zoom): **un escalón en cada canal justo al empezar el
+paquete 50**, en la palabra 25 602–25 603 (`512·50 + 2..3`), de **~60 muestras** (ch1 de ~1255 a
+~1315). Arriba, la recta da el mismo salto. Antes y después del escalón no se pierde nada: las
+pérdidas no van repartidas por el paquete, sino **en bloque, al principio de cada paquete**. Es
+el momento en que la FIFO está llena esperando su turno en el switch.
+
+La repetición también muestra que el resultado es estable: pérdidas 2142/2286/2430/2574 (una más
+que la primera vez en cada canal, la misma diferencia de 144). Los descartados cambiaron (67 en
+vez de 114) porque dependen de cuándo el polling ve el final.
+
 Prueba también con periodo 2 o 1: la escalera empieza antes y se hace más empinada.
 
 ## Checklist
@@ -478,4 +488,4 @@ Prueba también con periodo 2 o 1: la escalera empieza antes y se hace más empi
 - [x] Etapa 2 repetida: 5331 µs y 3 descartados; los 22 ms eran solo de la primera ejecución.
 - [x] Etapa 3, periodo 8: 4 × 64/64, 0 perdidas, las cuatro rectas superpuestas (25 descartados por canal: polling).
 - [x] Periodo 4: 2141..2573 perdidas (+144 por canal), descriptores perfectos, escalera desde el paquete ~23.
-- [ ] Zoom en el paquete 50: un escalón de ~58 muestras al principio del paquete.
+- [x] Zoom en el paquete 50: un escalón de ~60 muestras en la palabra `512·50 + 3`, en los cuatro canales.
