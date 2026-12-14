@@ -120,5 +120,7 @@ _info
 ## Vitis: see Vitis/.gitignore
 *.xsa
 
-## Build products (XSA copied by Top/mcdma/post-bitstream.tcl)
-Products/
+## Build products (XSA copied by Top/*/post-bitstream.tcl, PYNQ overlay):
+## versioned, so another PC can run Vitis/PYNQ without rebuilding
+!Products/
+!Products/*.xsa
