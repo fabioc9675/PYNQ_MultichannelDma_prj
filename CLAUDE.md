@@ -279,7 +279,22 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           en los 4 canales, plano antes y después: las pérdidas van en bloque al principio de cada
           paquete. Repetición estable: 2142/2286/2430/2574 (+144). **Iteración 2 cerrada** (Vitis y PYNQ).
 
-- [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
+- [ ] **Iteración 3 (en curso):** guía `docs/08_linux_c.md`, código en `Linux/mcdma_user/` (lo escribe
+      el usuario; compila en la placa con `make`, corre con `sudo`). Placa (PYNQ 3.1.1, kernel
+      6.6.10-xilinx-v2024.1): sin `CONFIG_STRICT_DEVMEM`, headers del kernel en `/lib/modules/.../build`,
+      XRT 2.17 (`/usr/include/xrt`), CMA 128 MB (solo 22 MB libres con kernels de Jupyter abiertos).
+      PYNQ 3.1 en Zynq-7000 reserva memoria con **XRT/zocl**, no `xlnk`. Elegido **u-dma-buf**
+      (ikwzm, compilado en la placa, `insmod u-dma-buf.ko udmabuf0=4194304`, no persiste al reiniciar)
+      + `/dev/mem` para registros: el mismo código servirá en PetaLinux. Librería en dos capas:
+      `linux_mem.c` (plataforma: `mmio_t`, `dmamem_t` con virt/phys, `O_SYNC` = sin caché) y
+      `mcdma_user.c` (reset, `s2mm_chain_init` con direcciones físicas, `mcdma_s2mm_start`). Sin
+      `memset` sobre memoria sin caché. El overlay lo carga PYNQ (celda 1 del notebook y apagar el
+      kernel). Verificado en el PC: compila sin warnings con `arm-linux-gnueabihf-gcc` 11.2 (Vitis) a
+      -O0/-O2, y PASS contra un modelo simulado (`sim_mem.c` en el scratchpad, reemplaza
+      `linux_mem.c`); mutantes detectados: direcciones virtuales en el BD, salto ±1 (por eso `gaps`,
+      el `samples lost` neto lo escondía; el notebook tiene el mismo punto ciego).
+  - [ ] Etapa 1 (1 rampa, P = 100, 8×2 KB, polling): predicción ~4100 µs, 1 descartado, `0x8C000800`.
+- [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
       Vitis no sirve tal cual: guarda punteros de CPU en NXTDESC). Primero en el Linux de PYNQ
       (`gcc` en la placa, `/dev/mem`, mismo bitstream); después en **PetaLinux**: registros por

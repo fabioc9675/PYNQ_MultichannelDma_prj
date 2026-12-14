@@ -78,3 +78,5 @@ Carpetas generadas (ignoradas): `Projects/`, `bin/`, `Products/`, `Vitis/mcdma_p
 5. [PYNQ: el mismo MCDMA desde Python](docs/04_pynq.md)
 6. [Iteración 2: rampas en el PL → S2MM (hardware)](docs/05_rampas_pl.md)
 7. [Iteración 2 en Vitis: las rampas llegan a la DDR](docs/06_vitis_rampas.md)
+8. [Iteración 2 en PYNQ: las rampas en Python, con gráficas](docs/07_pynq_rampas.md)
+9. [Iteración 3: el MCDMA desde C en Linux, sin driver](docs/08_linux_c.md)
