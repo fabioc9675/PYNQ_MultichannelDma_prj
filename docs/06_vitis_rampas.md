@@ -719,6 +719,44 @@ Mismo `main.c` que A' (periodo 1), con el bitstream del paso 23. Pasos de A' (bo
 Dato del IP generado por si sale lo segundo: el crossbar de `axi_mem_intercon` (64 bits, SAMD)
 acepta solo **2 escrituras pendientes** por esclavo (`S00/S01_WRITE_ACCEPTANCE = 2`).
 
+#### Resultado en la placa (`mcdma_ramp-v0.0.0-962B830-dirty`, periodo 1)
+
+`-dirty` solo por la fecha del wrapper, que Vivado regeneró en el build (commit `748991c`). El
+hardware es el del commit `962b830`.
+
+```
+RX ch1: 8/8 descriptors completed, 0 wrong              (TUSER 0..7, status 0x8C000000)
+after 50343 us: ramp 1 overflow 255, packets dropped by S2MM: ch1 9785, total 9785
+8 packets in 52 us (ramp alone: 40 us at 10 ns per sample)
+first words: 0x10000000 0x10000001 0x10000002 ... last 0x10000FFF
+check_data ch1: 4096 words, 0 foreign, 0 gaps, 0 samples lost
+PASS: 8 packets of 2048 bytes from ramp 1, no sample lost
+```
+
+**Era el crossbar compartido.** Sale justo la primera fila de la predicción:
+
+| | A | A' | **A''** |
+|---|---|---|---|
+| HP0 | crossbar 3×3 compartido | interconnect propio | interconnect propio |
+| Switch | arbitra en `TLAST` | por palabra (mal) | arbitra en `TLAST` |
+| Tiempo de 8 × 2 KB | 98 µs | 88 µs | **52 µs** (~315 MB/s) |
+| Muestras perdidas | 188, a ráfagas 16/19 | 510, una sí / una no | **0** |
+| Paquetes descartados en 50 343 µs | — | 4908 (0,5 palabras/ciclo) | **9785** (0,996 palabras/ciclo) |
+
+- **A frente a A'':** lo único que cambia es el camino a HP0. Por el crossbar 3×3, compartido con
+  GP0 y los AXI4-Lite, el S2MM escribía a ~180 MB/s. Con su propio interconnect escribe más rápido
+  que la rampa: los 8 paquetes salen sin perder una muestra. Los ~52 µs son 41 µs de rampa, más los
+  ~5 µs que la FIFO en modo paquete retiene el primer paquete (512 ciclos), más lo que el S2MM tarda
+  en vaciarse a la DDR. Es lo mismo que medía la iteración 1 (~306 MB/s).
+- **Los 9785 descartes** son el stream a ritmo completo cuando no hay descriptores: (9785 + 8) ×
+  512 palabras en 50 343 µs = **0,996 palabras/ciclo**, como la simulación (0,998). Los poquitos
+  ciclos que se pierden son los cambios de paquete en la FIFO y el switch.
+- **El `overflow 255` no es de los 8 paquetes** (0 huecos): la rampa lo cuenta en los 50 ms
+  siguientes, con el stream a 0,996 < 1, y satura en 255. Con periodo 1 no hay margen; con
+  periodo 2 (200 MB/s por rampa) sí lo hay.
+- Para la etapa 2 (4 rampas), el techo es el stream del S2MM: 400 MB/s en total. Con periodo P,
+  las cuatro juntas dan 1600/P MB/s, así que con P ≥ 4 caben.
+
 ## Checklist
 
 - [x] `./xsct.sh platform.tcl ramp` y `./xsct.sh app.tcl ramp` crean `mcdma_ramp_platform` y `ramp_app`.
@@ -731,4 +769,5 @@ acepta solo **2 escrituras pendientes** por esclavo (`S00/S01_WRITE_ACCEPTANCE =
       desde la palabra 3586, 4908 paquetes descartados → el stream va a 0,5 palabras/ciclo exactas.
 - [x] El ½ del stream: simulación de la cadena → el switch arbitraba en cada palabra (0,500 frente a
       0,998); se desconfiguró en `6aab0c7`.
-- [ ] Experimento A'' (switch arreglado, HP0 separado, periodo 1).
+- [x] Experimento A'' (switch arreglado, HP0 separado, periodo 1): 52 µs, 0 muestras perdidas,
+      9785 descartes (0,996 palabras/ciclo) → el límite de A era el crossbar compartido.

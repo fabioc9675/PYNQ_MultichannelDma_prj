@@ -203,9 +203,13 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           Vivado solo genera los scripts con `-scripts_only` porque lanzarlos desde batch falla con
           `Spawn failed: Broken pipe`) da 0,998 con TLAST y 0,500 por palabra. A' quedó confundido:
           lo del crossbar sigue abierto. Siguiente: `docs/05` paso 23 (switch otra vez a 1/0),
-          build y exp. A'' (predicción ~53 µs y 0 pérdidas si era el crossbar). Tras editar el BD,
-          revisar todos los parámetros no de fábrica. Dato: el xbar de `axi_mem_intercon` tiene
-          `S0x_WRITE_ACCEPTANCE = 2`.
+          build y exp. A''. Tras editar el BD, revisar todos los parámetros no de fábrica.
+    - [x] Exp. A'' (switch arreglado en `962b830`, HP0 separado, periodo 1; XSA
+          `mcdma_ramp-v0.0.0-962B830-dirty`, dirty solo por la fecha del wrapper, ya en `748991c`):
+          **52 µs, 0 muestras perdidas**, 9785 descartes en 50 343 µs = 0,996 palabras/ciclo.
+          **El límite de A era el crossbar 3×3 compartido** (~180 MB/s); con interconnect propio
+          ~315 MB/s, como la iteración 1. Overflow 255 = los 50 ms de descartes (stream 0,996 < 1).
+          Siguiente: etapa 2 (4 rampas; techo 400 MB/s del stream → periodo ≥ 4).
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
