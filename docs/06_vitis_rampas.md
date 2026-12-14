@@ -9,7 +9,7 @@ programa completo que creas en `Vitis/ramp_app/src/main.c`; las siguientes son c
 |---|---|---|
 | 1 | Una rampa (canal 1) por polling: control por GPIO, continuidad, sideband, paquetes descartados, caudal | ✅ verificada en la placa |
 | 2 | Las 4 rampas a la vez: el switch reparte por `TDEST`, cada una en su canal; caudal real del S2MM | ✅ verificada en la placa |
-| 3 | Streaming continuo: anillo de descriptores re-armado en la interrupción; caudal máximo sin overflow | escrita, falta la placa |
+| 3 | Streaming continuo: anillo de descriptores re-armado en la interrupción; caudal máximo sin overflow | ✅ verificada en la placa (faltan los exp. D y E) |
 
 Diferencia de fondo con la iteración 1: allí el PS decidía **cuándo** salían los datos (al
 arrancar el MM2S). Aquí los datos nacen solos en el PL a su ritmo, y el PS solo puede tener
@@ -2340,41 +2340,46 @@ static void print_regs(XMcdma *dma)
 </details>
 
 Compilado con el toolchain de Vitis contra el BSP de `mcdma_ramp_platform`, sin warnings con
-`-Wall -Wextra`. `rx_done` usa 216 B de pila (la pila de IRQ tiene 1 KB). Todavía no se ha probado
-en la placa.
+`-Wall -Wextra`, y verificado en la placa. `rx_done` usa 216 B de pila (la pila de IRQ tiene 1 KB).
 
-### Salida esperada
+### Salida en la placa
 
-Con `RAMP_PERIOD` 8. Los números de la línea de cada canal y el tiempo del *handler* son
-estimaciones; lo demás debe salir así:
+Con `RAMP_PERIOD` 8:
 
 ```
 === Iteration 2, stage 3: 4 PL ramps -> S2MM, continuous (interrupts) ===
 4 channels x 32 descriptors of 2048 bytes, 1 interrupt every 8 packets
 ramps: period 8 (80 ns per sample, 50 MB/s each, 200 MB/s together), 2000 packets each
-ch1: 2000 packets, 250 IRQs, 0 bad, 0 packets missing (TUSER), 0 samples lost, ramp overflow 0, S2MM dropped 0, handler ~3000 us
-ch2: ...
-ch3: ...
-ch4: ...
-4 x 2000 packets (16000 KB) in ~81950 us (ramps alone: 81920 us): 199 MB/s
-CPU in the handlers: ~12000 us = ~15 % of the run
-S2MM: CCR 0x00010101 CSR 0x0000000. CHEN 0x0000000F ERR 0x00000000, dropped 0
-ch1: S2MM CR 0xFF0800A1 SR 0x0001....., dropped 0
-...
+ch1: 2000 packets, 250 IRQs, 0 bad, 0 packets missing (TUSER), 0 samples lost, ramp overflow 0, S2MM dropped 0, handler 4213 us
+ch2: 2000 packets, 250 IRQs, 0 bad, 0 packets missing (TUSER), 0 samples lost, ramp overflow 0, S2MM dropped 0, handler 4235 us
+ch3: 2001 packets, 250 IRQs, 0 bad, 0 packets missing (TUSER), 0 samples lost, ramp overflow 0, S2MM dropped 0, handler 4184 us
+ch4: 2000 packets, 250 IRQs, 0 bad, 0 packets missing (TUSER), 0 samples lost, ramp overflow 0, S2MM dropped 0, handler 4310 us
+4 x 2000 packets (16000 KB) in 82000 us (ramps alone: 81920 us): 199 MB/s
+CPU in the handlers: 16942 us = 20.6 % of the run
+S2MM: CCR 0x00010101 CSR 0x00000000 CHEN 0x0000000F ERR 0x00000000, dropped 0
+ch1: S2MM CR 0xFF0801A1 SR 0x00060140, dropped 0
+ch2: S2MM CR 0xFF0801A1 SR 0x00060140, dropped 0
+ch3: S2MM CR 0xFF0801A1 SR 0x00060140, dropped 0
+ch4: S2MM CR 0xFF0801A1 SR 0x00060140, dropped 0
 PASS: 4 ramps streamed 2000 packets each, nothing lost
 ```
 
-- **El tiempo lo ponen las rampas**: 2000 paquetes × 512 muestras × 80 ns = 81 920 µs.
-- **`CR 0xFF0800A1`**: RS (bit 0), IOC y Err habilitadas (`0xA0`), *coalescing* 8 (`0x08` en
-  `[23:16]`) y *delay* 0xFF (`[31:24]`), con su interrupción apagada.
-- **250 IRQs por canal** = 2000 / 8. Si sale alguna menos, es que una interrupción recogió más de 8
-  paquetes.
-- **`S2MM dropped 0`** en los cuatro canales: el anillo nunca se vació. Es la prueba de que el PS
-  devuelve los descriptores a tiempo.
-- **CPU en los *handlers***: es lo que cuesta mover 200 MB/s con interrupciones. El experimento E
-  lo cambia.
-- `CSR` y los `SR` dependen de si el DMA quedó esperando descriptores o en reposo; no los he
-  predicho.
+- **16 MB sin perder nada**: 0 paquetes descartados (por `TUSER` y por el contador del S2MM), 0
+  muestras perdidas, `overflow` 0. El PS devolvió los descriptores siempre a tiempo.
+- **82 000 µs, y las rampas solas son 81 920 µs**: el tiempo lo ponen las rampas (199 MB/s).
+- **250 IRQs por canal** = 2000 / 8. **ch3 recogió 2001**: en su última interrupción ya había
+  terminado un paquete más, y `BdChainFromHW` se lo llevó.
+- **CPU: 20,6 %** (yo esperaba ~15 %). Son ~17 µs por interrupción, ~2,1 µs por paquete, para
+  mover 200 MB/s. El experimento E mide qué parte es coste fijo de cada interrupción.
+- **`CR 0xFF0801A1`**: lo previsto (RS, IOC + Err, *coalescing* 8, *delay* 0xFF) más
+  `[15:8]` = 1, el umbral de *coalescing* de *packet drop*, que solo existe en S2MM. Ya salía en la
+  iteración 1 (`0xFF0401A1`) y se me pasó en la predicción.
+- **`SR 0x00060140`**: `[23:16]` = 6, el contador de *coalescing* (faltan 6 para la próxima
+  interrupción, así que cada canal completó 2 paquetes más tras su última IRQ, los que las rampas
+  terminaron al pararlas). `[15:8]` = 1 es el de *packet drop*. El bit 6 es *delay* (el temporizador
+  venció; su interrupción está apagada).
+- **`CSR 0x00000000`, sin *Idle***: en las etapas 1 y 2 salía `0x2`, porque los canales se quedaban
+  sin descriptores. Aquí el anillo sigue armado y el DMA queda esperando datos.
 
 ### Experimento D: ¿cuánto aguanta en continuo?
 
@@ -2419,6 +2424,7 @@ el PS atiende la interrupción, es decir, **`RING_BDS` > `COALESCE`** con margen
       orden `1 3 4 2` estable, 4120 µs, 1 paquete descartado por canal al parar.
 - [x] Experimento C: P = 4, 3 → 206 µs sin huecos; P = 2, 1 → huecos en bloques desde 512·k + 3;
       S2MM con 4 canales a ~336 MB/s (r ≈ 0,84); `overflow` también cuenta paquetes descartados.
-- [ ] Etapa 3: 4 × 2000 paquetes con P = 8, 0 descartados, 0 muestras perdidas, ~200 MB/s, CPU en los handlers.
+- [x] Etapa 3: 4 × 2000 paquetes con P = 8, 0 descartados, 0 muestras perdidas, 199 MB/s,
+      CPU en los handlers 20,6 % (~2,1 µs por paquete).
 - [ ] Experimento D: P = 6, 5, 4 en continuo.
 - [ ] Experimento E: `COALESCE` 1 (coste de CPU) y `RING_BDS` = `COALESCE` (paquetes descartados).
