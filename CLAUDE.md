@@ -196,11 +196,16 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
     - [x] Exp. A' (HP0 separado, periodo 1): **88 µs** (A: 98), pérdidas **una sí / una no** desde la
           palabra 3586 (A: ráfagas 16/19 desde 3953), 510 perdidas, **4908 paquetes descartados** en
           50 343 µs = 50 343·100/512·0,5 − 8: incluso solo descartando (sin escribir en DDR) el stream
-          va a **0,5 palabras/ciclo exactas**. El crossbar no explicaba el 180 vs 306 MB/s: quitarlo
-          eliminó el límite a ráfagas de memoria y destapó un límite de ½ en el stream. Sospechosos:
-          FIFO en modo paquete o AXIS switch (lo nuevo frente a la iteración 1, donde el S2MM aceptaba
-          ~0,77). Siguiente: simular rampa → FIFO paquete → switch → sumidero. Dato: el xbar de
-          `axi_mem_intercon` tiene `S0x_WRITE_ACCEPTANCE = 2`.
+          va a **0,5 palabras/ciclo exactas**. **Causa: el switch.** Al editar el BD (`6aab0c7`) volvió
+          a sus valores por defecto (`ARB_ON_TLAST 0`, `ARB_ON_MAX_XFERS 1`: re-arbitra tras cada
+          palabra → 1 de cada 2 ciclos); no lo vi al revisar el `.bd`. `sim/run_tb_axis_chain.sh`
+          (rampa → FIFO paquete → switch con los IP reales, proyecto desechable en `sim/work/`;
+          Vivado solo genera los scripts con `-scripts_only` porque lanzarlos desde batch falla con
+          `Spawn failed: Broken pipe`) da 0,998 con TLAST y 0,500 por palabra. A' quedó confundido:
+          lo del crossbar sigue abierto. Siguiente: `docs/05` paso 23 (switch otra vez a 1/0),
+          build y exp. A'' (predicción ~53 µs y 0 pérdidas si era el crossbar). Tras editar el BD,
+          revisar todos los parámetros no de fábrica. Dato: el xbar de `axi_mem_intercon` tiene
+          `S0x_WRITE_ACCEPTANCE = 2`.
 
 - [ ] **Iteración 3 (acordada):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de

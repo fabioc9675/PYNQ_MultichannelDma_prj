@@ -676,6 +676,31 @@ de setup (+0.268 → +1.204 ns). El crossbar 3×3 de 64 bits, con sus conversore
 los AXI4-Lite, era la parte más cara del interconnect.
 Siguiente: [experimento A'](06_vitis_rampas.md#experimento-a-repetir-a-con-hp0-separado).
 
+### Paso 23 – Volver a configurar el arbitraje del switch
+
+El experimento A' dio un stream a 0,5 palabras/ciclo exactas, y la simulación de la cadena
+(`./sim/run_tb_axis_chain.sh`) lo reproduce con el switch arbitrando en cada palabra. En el commit
+`6aab0c7` (pasos 16–21) el `axis_switch_0` volvió a los valores por defecto del IP: *Arbitrate on
+TLAST* = No, *Max transfers* = 1. Hay que dejarlo como en §5.1:
+
+1. Abre `Projects/mcdma_ramp`
+   en la GUI como en el paso 16 y abre el block design.
+2. Doble clic en **`axis_switch_0`** → pestaña de arbitraje:
+   - *Arbitrate on TLAST transfer* = **Yes**.
+   - *Max transfers* = **0** (la GUI solo acepta 0 una vez activado lo anterior).
+   - Comprueba en la misma ventana que *High TDEST* de `M00` sigue en **`0x3`**.
+3. **Validate Design** (F6), guarda, y comprueba en la consola Tcl:
+   ```tcl
+   get_property -dict [list CONFIG.ARB_ON_TLAST CONFIG.ARB_ON_MAX_XFERS CONFIG.M00_AXIS_HIGHTDEST] [get_bd_cells axis_switch_0]
+   ```
+   Debe decir `1`, `0` y `0x00000003`.
+4. Cierra la GUI. Haz commit del `.bd` **y** del wrapper si Vivado lo regeneró (paso 21).
+5. Build como en el paso 22 y prueba con el [experimento A''](06_vitis_rampas.md#experimento-a-hp0-separado-y-el-switch-bien).
+
+> ⚠️ **Lección.** Al re-customizar o recrear bloques del BD, otros IP pueden volver a sus valores por
+> defecto. Tras cada edición del BD, revisa en el `.bd` los parámetros que no son de fábrica (aquí:
+> `HIGHTDEST`, `ARB_ON_TLAST`, `ARB_ON_MAX_XFERS`, `FIFO_MODE`), no solo lo que tocaste.
+
 ## Checklist del hardware
 
 - [x] `./sim/run_tb_axis_ramp.sh` → `TEST PASSED` (también con el archivo escrito por ti).
@@ -683,7 +708,7 @@ Siguiente: [experimento A'](06_vitis_rampas.md#experimento-a-repetir-a-con-hp0-s
 - [x] MCDMA solo S2MM, 4 canales; `s2mm_ch1..4_introut` en `IRQ_F2P[3:0]` (GIC 61..64).
 - [x] 4 rampas con `CHANNEL` 1..4; su `m_axis` lleva `TID 8`, `TDEST 4`, `TUSER 16`, `TLAST`.
 - [x] 4 FIFO de 2048 en modo paquete que propagan `TDEST`.
-- [x] Switch: arbitra en `TLAST`, *max transfers* 0, `M00` con `TDEST` 0..3 (comprobado en el `.bd`).
+- [x] Switch: arbitra en `TLAST`, *max transfers* 0, `M00` con `TDEST` 0..3 (comprobado en el `.bd`; se perdió en 5.7, ver paso 23).
 - [x] AXI GPIO: canal 1 salida → `ctrl` de las rampas; canal 2 entrada ← overflow.
 - [x] Listas y `hog.conf` regenerados con los botones de Hog, en un commit.
 - [x] `Products/mcdma_ramp_bd_wrapper.xsa` sin violaciones de timing. Build
@@ -693,6 +718,8 @@ Siguiente: [experimento A'](06_vitis_rampas.md#experimento-a-repetir-a-con-hp0-s
       Address Editor igual; `.bd` revisado y en commit (`ps7_0_axi_periph` hubo que recrearlo).
 - [x] 5.7: build `mcdma_ramp-v0.0.1-4E5897B` limpio: WNS +1.204 ns, WHS +0.020 ns, 4970 LUT (9.3 %),
       7189 FF, 18.5 BRAM; XSA en `Products/` y en commit.
+- [ ] Paso 23: switch otra vez con *Arbitrate on TLAST* = Yes y *Max transfers* = 0 (en `6aab0c7`
+      había vuelto a `0 / 1`); build nuevo.
 
 ## Lo que viene en Vitis
 

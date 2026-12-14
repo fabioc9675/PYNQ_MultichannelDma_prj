@@ -657,7 +657,8 @@ first words: 0x10000000 0x10000001 0x10000002 ... last 0x100011FD
 check_data ch1: 4096 words, 0 foreign, 510 gaps, 510 samples lost
 ```
 
-**Ni lo uno ni lo otro: 88 µs.** Pero la forma de las pérdidas cambió, y eso dice más que el tiempo:
+**Ni lo uno ni lo otro: 88 µs.** Pero la forma de las pérdidas cambió, y eso dice más que el tiempo
+(la causa del cambio está en la sección siguiente: no era la memoria):
 
 | | A (crossbar compartido) | A' (HP0 separado) |
 |---|---|---|
@@ -675,18 +676,48 @@ check_data ch1: 4096 words, 0 foreign, 510 gaps, 510 samples lost
   escribe en la DDR: solo tira paquetes. Si el stream fuera a 1 palabra/ciclo, en 50 343 µs habrían
   pasado 9833 paquetes de 512 palabras; a 0,5, **4916**. Menos los 8 recibidos: **4908**, justo lo
   que marca el contador. Sin tocar la memoria, el stream sigue a medio ritmo.
-- **Conclusión:** separar HP0 sí quitó el límite de memoria que se veía en A (las ráfagas
-  16/19), pero debajo había otro, de **0,5 palabras/ciclo en el stream**, que ahora manda. La
-  hipótesis "el crossbar explica 180 frente a 306 MB/s" queda **descartada como explicación
-  principal**: con el crossbar fuera solo subimos a 200 MB/s.
 - **¿Dónde está el ½?** No en la rampa: las primeras ~3586 palabras entraron a la FIFO a 1 por
-  ciclo, sin pérdidas. Tampoco parece ser el S2MM en sí: en la iteración 1 aceptaba ~0,77
-  palabras/ciclo desde una FIFO normal, sin switch. Lo nuevo en el camino es la **FIFO en modo
-  paquete** y el **AXI4-Stream Switch**. El siguiente paso es simularlos (rampa → FIFO → switch →
-  sumidero siempre listo) y medir su ritmo de salida.
-- Dato aparte, del IP generado: el crossbar de `axi_mem_intercon` (64 bits, SAMD) acepta solo
-  **2 escrituras pendientes** por esclavo (`S00/S01_WRITE_ACCEPTANCE = 2`). Si después del stream
-  el límite pasa a la memoria, es lo primero que hay que mirar.
+  ciclo, sin pérdidas. Lo simulamos (abajo) y **es el switch**.
+
+#### El ½ es el switch: se desconfiguró al editar el BD
+
+Con `./sim/run_tb_axis_chain.sh` (en **Git Bash**, ~1 min; ver [`sim/`](../sim)) se simula la
+cadena rampa (periodo 1) → FIFO 2048 en modo paquete → switch 4:1 → sumidero siempre listo, con los
+IP reales de Vivado configurados como en el BD. Dos corridas, cambiando solo el arbitraje del switch:
+
+| Arbitraje del switch | Palabras/ciclo a la salida | Huecos en la rampa | Overflow |
+|---|---|---|---|
+| *Arbitrate on TLAST* = Yes, *Max transfers* = 0 (lo que pide la guía) | **0,998** | 0 | 0 |
+| *Arbitrate on TLAST* = No, *Max transfers* = 1 (valor por defecto del IP) | **0,500** | 8656 | 255 |
+
+Arbitrando en cada palabra, el switch gasta un ciclo en re-arbitrar tras cada transferencia,
+aunque solo haya una entrada con datos: **1 palabra de cada 2**, el mismo ritmo exacto de la placa.
+Y el `.bd` dice cuál tenía el bitstream de A': en el commit `6aab0c7` (separar HP0) el switch pasó de
+`ARB_ON_TLAST 1 / ARB_ON_MAX_XFERS 0` a **`0 / 1`**. Editar el BD lo devolvió a sus valores por
+defecto, y en la revisión del `.bd` miré el interconnect, no el switch. Además de bajar el caudal a
+la mitad, así **mezclaría palabras de varias rampas** en la etapa 2.
+
+Consecuencias:
+
+- **A' no mide lo que queríamos.** Cambió dos cosas a la vez: HP0 separado y switch a medio ritmo.
+  La pregunta "¿era el crossbar compartido?" **sigue abierta**; lo que el ½ tapaba se verá al
+  arreglar el switch.
+- La FIFO en modo paquete **no** limita: con el switch bien, la cadena da 1 palabra por ciclo.
+- Siguiente: arreglar el switch ([`05_rampas_pl.md` §5.7, paso 23](05_rampas_pl.md#paso-23--volver-a-configurar-el-arbitraje-del-switch)),
+  bitstream nuevo y repetir con el mismo código: **experimento A''**.
+
+### Experimento A'': HP0 separado y el switch bien
+
+Mismo `main.c` que A' (periodo 1), con el bitstream del paso 23. Pasos de A' (borrar
+`mcdma_ramp_platform`, `platform.tcl`, `app.tcl`, build, `run.tcl`). Predicción, ahora sin el ½:
+
+| Si el límite de A era… | Tiempo de 8 × 2 KB | Pérdidas |
+|---|---|---|
+| …el crossbar compartido (ya no está) | ~53 µs (r ≈ 0,77, como la iteración 1) | 0 |
+| …otra cosa del lado de la memoria | ~98 µs, como A | ~188, a ráfagas 16/19 |
+
+Dato del IP generado por si sale lo segundo: el crossbar de `axi_mem_intercon` (64 bits, SAMD)
+acepta solo **2 escrituras pendientes** por esclavo (`S00/S01_WRITE_ACCEPTANCE = 2`).
 
 ## Checklist
 
@@ -698,4 +729,6 @@ check_data ch1: 4096 words, 0 foreign, 510 gaps, 510 samples lost
 - [x] Experimento A (periodo 1): 98 µs, 188 muestras perdidas desde la palabra 3953, S2MM a ~180 MB/s.
 - [x] Experimento A' (periodo 1, HP0 con interconnect propio): 88 µs, 510 pérdidas una sí / una no
       desde la palabra 3586, 4908 paquetes descartados → el stream va a 0,5 palabras/ciclo exactas.
-- [ ] Encontrar el ½ del stream (simular FIFO en modo paquete + switch).
+- [x] El ½ del stream: simulación de la cadena → el switch arbitraba en cada palabra (0,500 frente a
+      0,998); se desconfiguró en `6aab0c7`.
+- [ ] Experimento A'' (switch arreglado, HP0 separado, periodo 1).
