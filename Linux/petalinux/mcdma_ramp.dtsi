@@ -1,0 +1,26 @@
+/dts-v1/;
+/plugin/;
+
+/* Fragment 0: program the PL with this file from /lib/firmware */
+&fpga_full {
+	firmware-name = "mcdma_ramp.bit.bin";
+};
+
+/* Fragment 1: FCLK0 (clock 15 of the PS clock controller) at 100 MHz */
+&amba {
+	clocking0: clocking0 {
+		compatible = "xlnx,fclk";
+		#clock-cells = <0>;
+		clocks = <&clkc 15>;
+		clock-output-names = "fabric_clk";
+		assigned-clocks = <&clkc 15>;
+		assigned-clock-rates = <100000000>;
+	};
+};
+
+/* Fragment 2: XRT's zocl, for DMA memory. No MCDMA or GPIO nodes: we use /dev/mem */
+&amba {
+	zyxclmm_drm {
+		compatible = "xlnx,zocl";
+	};
+};
