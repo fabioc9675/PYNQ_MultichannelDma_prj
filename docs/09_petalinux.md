@@ -1049,8 +1049,36 @@ esto (las dos primeras líneas toman la referencia de CPU; lo que viene después
             /* Every completed descriptor, from the next one on (as stream_test) */
             while (pkts[ch] < RUN_PKTS && (c->bd[next[ch]].status & BD_STS_CMPLT))
             {
-                /* ... the body of the old loop, from "sts = ..." to the block
-                   "this ramp is done", with the changes listed below ... */
+                int i = next[ch];
+                uint32_t sts = c->bd[i].status, sb = c->bd[i].sideband, first, last;
+                volatile uint32_t *w = c->buf + i * PKT_WORDS;
+
+                first = w[0];            /* only the first and the last word: */
+                last = w[PKT_WORDS - 1]; /* uncached reads are slow */
+                if ((sts & BD_STS_ERR) || (sts & (BD_STS_SOF | BD_STS_EOF)) != (BD_STS_SOF | BD_STS_EOF) || (sts & BD_STS_LEN) != PKT_WORDS * 4 || (sb >> 24) != (uint32_t)ch || ((sb >> 16) & 0xF) != (uint32_t)(ch - 1) || (first >> 28) != (uint32_t)ch || (last >> 28) != (uint32_t)ch)
+                    bad[ch]++;
+                if ((sb & 0xFFFF) != (next_tuser[ch] & 0xFFFF))
+                    tuser_jumps[ch]++; /* whole packets missing (dropped) */
+                next_tuser[ch] = (sb & 0xFFFF) + 1;
+                first &= 0x0FFFFFFF;
+                last &= 0x0FFFFFFF;
+                if (first != next_sample[ch] || last != first + PKT_WORDS - 1)
+                    gaps[ch]++; /* samples missing before or inside */
+                next_sample[ch] = last + 1;
+
+                s2mm_rearm(&mcdma, ch, c, i); /* the descriptor goes back at once */
+                next[ch] = (i + 1) % RING_BDS;
+                n++;
+                if (++pkts[ch] == RUN_PKTS)
+                { /* this ramp is done: stop it, and stop waiting for its interrupts */
+                    t_done[ch] = now_us() - t0;
+                    mask &= ~(1u << (ch - 1));
+                    mmio_write(&gpio, GPIO_DATA, CTRL_WORD(mask, RAMP_PERIOD));
+                    pfd[ch - 1].fd = -1; /* poll() skips negative descriptors */
+                    running--;
+                    if (t_done[ch] > t_end)
+                        t_end = t_done[ch];
+                }
             }
             if (n > most[ch])
                 most[ch] = n;
@@ -1062,7 +1090,7 @@ esto (las dos primeras líneas toman la referencia de CPU; lo que viene después
 ```
 
 El cuerpo del `while` interior es el del bucle viejo (revisar el paquete, `s2mm_rearm`, avanzar
-`next`), con tres diferencias:
+`next`), ya puesto arriba **completo**, con tres diferencias respecto al viejo:
 
 - Empieza con `int i = next[ch];` y declara ahí `sts`, `sb`, `first`, `last` y `w` (el `continue`
   del bucle viejo sobra: la condición ya está en el `while`).
@@ -1070,35 +1098,46 @@ El cuerpo del `while` interior es el del bucle viejo (revisar el paquete, `s2mm_
 - En el bloque `this ramp is done`, añade `pfd[ch - 1].fd = -1;` antes de `running--;`: ese canal
   ya no se espera.
 
-Míralo entero en el archivo completo.
+Cuidado: si ese `while` queda vacío, `next[ch]` nunca avanza y el programa se cuelga en la primera
+interrupción con un núcleo al 100 %.
 
-**Cambio 8 — Resultados.** El `printf` de cada canal y el del total cambian, y se añade la línea de
-CPU (cópialos del archivo completo):
+**Cambio 8 — Resultados.** Sustituye todo desde `/* 4. Results */` hasta el final del archivo
+por esto (la línea `ch%d` gana interrupciones; `total` y `CPU` van **después** del bucle de los
+canales, una sola vez; se cierran los UIO y los errores cuentan para el `FAIL`):
 
 ```c
+    /* 5. Results */
+    for (int ch = 1; ch <= NUM_RAMPS; ch++)
+    {
+        ovf = (mmio_read(&gpio, GPIO2_DATA) >> (8 * (ch - 1))) & 0xFF;
         printf("ch%d: %d/%d packets, done at %.0f us, %d interrupts (up to %d packets each), bad %d, "
                "TUSER jumps %d, gaps %d, last sample %u, ramp overflow %u\n",
                ch, pkts[ch], RUN_PKTS, t_done[ch], irqs[ch], most[ch], bad[ch], tuser_jumps[ch],
                gaps[ch], next_sample[ch] - 1, ovf);
-```
-
-```c
+        if (pkts[ch] != RUN_PKTS || bad[ch] || tuser_jumps[ch] || gaps[ch] || next_sample[ch] != (uint32_t)RUN_PKTS * PKT_WORDS)
+            failed++;
+    }
+    dropped_total = mmio_read(&mcdma, S2MM_REG(MCDMA_CPKTDROP));
     printf("total: %d packets, %u bytes in %.0f us = %.0f MB/s, dropped by S2MM %u, error interrupts %d\n",
            NUM_RAMPS * RUN_PKTS, (unsigned)(NUM_RAMPS * RUN_PKTS * PKT_WORDS * 4), t_end,
            NUM_RAMPS * RUN_PKTS * PKT_WORDS * 4 / t_end, dropped_total, errors);
     printf("CPU: %.0f us of %.0f us (%.1f %%), %d wake-ups from poll(), %ld voluntary context switches\n",
            cpu, t_end, 100.0 * cpu / t_end, wakeups, ru1.ru_nvcsw - ru0.ru_nvcsw);
-```
+    mcdma_s2mm_print_regs(&mcdma, NUM_RAMPS);
 
-Al final, cierra los UIO antes de `dmamem_close` y cuenta los errores en el `FAIL`:
-
-```c
     for (int ch = 1; ch <= NUM_RAMPS; ch++)
         close(uio[ch]);
-```
-
-```c
+    dmamem_close(&mem);
+    mmio_close(&gpio);
+    mmio_close(&mcdma);
     if (failed || dropped_total || errors)
+    {
+        printf("FAIL\n");
+        return 1;
+    }
+    printf("PASS\n");
+    return 0;
+}
 ```
 
 <details>
