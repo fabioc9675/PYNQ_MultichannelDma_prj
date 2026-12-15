@@ -339,6 +339,16 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           hay una VM con PetaLinux pero sin espacio (una imagen ocupa ~64 GB). El usuario prefiere
           **no regenerar** la imagen: intentar primero todo sin rebuild (bitstream `.bit.bin` con
           `bootgen` y `.dtbo` con `dtc`, ambos en `D:\Xilinx\Vitis\2022.2\bin`).
+    - [x] Reconocimiento C (Z1 arrancada; comandos por la UART COM8 con un script de pyserial que
+          solo envía comandos a la sesión ya abierta por el usuario): usuario `petalinux` (`sudo` con
+          contraseña), IP `192.168.1.16`, fecha 2018. En la placa: **`gcc`, `make`, `dtc`,
+          `fpgautil`, `python3`**. `/dev/mem` sin `STRICT_DEVMEM`. CMA **16 MB** en 0x1F000000. XRT
+          **2.14** (headers, `libxrt_coreutil`, `uuid.h`) y **`zocl.ko`** módulo (sin `/dev/dri` hasta
+          que un `.dtbo` traiga el nodo zocl). FPGA sin programar, `OF_OVERLAY`+`OF_CONFIGFS`.
+          `uio_pdrv_genirq` cargado como módulo (recargar con `of_id=generic-uio`). `XILINX_DMA=y`:
+          no dar al MCDMA un `compatible` de `xilinx_dma`. **Sin rebuild.** Siguiente: etapa 1 en
+          PetaLinux (`.bit.bin` con bootgen, `.dtbo` propio con GPIO/MCDMA/zocl, `fpgautil`,
+          `make` en la placa, `ramp_test`), luego UIO para GIC 61..64.
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
       Vitis no sirve tal cual: guarda punteros de CPU en NXTDESC). Primero en el Linux de PYNQ

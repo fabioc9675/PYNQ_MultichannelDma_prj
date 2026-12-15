@@ -117,6 +117,28 @@ Qué busco, línea por línea:
 - **`XILINX_DMA`** y `lsmod`: si el driver del kernel podría agarrar el MCDMA (habría que apagar su
   nodo en `system-user.dtsi`).
 
+#### Resultado C (PYNQ-Z1 arrancada con la SD; comandos mandados por la UART, COM8)
+
+| Tema | Lo que hay | Consecuencia |
+|---|---|---|
+| Sistema | `5.15.36-xilinx-v2022.2`, kernel con GCC 11.2; usuario `petalinux` (`sudo` con contraseña); IP `192.168.1.16`; fecha 2018 (sin NTP) | Se trabaja por `ssh`/`scp` como en PYNQ |
+| Herramientas en la placa | **`gcc`, `make`, `dtc`, `fpgautil`, `python3`**, `xbutil` | Se compila **en la placa**, igual que en PYNQ |
+| Registros | `/dev/mem`, `CONFIG_DEVMEM=y`, **sin `STRICT_DEVMEM`** | `mmio_t` de `pynq_mem.c` sirve igual |
+| Memoria DMA | CMA **16 MB** en `0x1F000000` (16 108 KB libres); sin `dma_heap` ni u-dma-buf | Suficiente: la etapa 2 usa ~1 MB |
+| XRT | XRT **2.14** (`libxrt_coreutil`, `/usr/include/xrt`), `uuid.h`, **`zocl.ko`** como módulo; sin `/dev/dri` (zocl sin cargar) | `pynq_mem.c` (XRT) probablemente sirve **tal cual**, si nuestro `.dtbo` trae el nodo `zocl` |
+| PL | FPGA Manager Zynq, estado `unknown` (sin programar), `OF_OVERLAY` + `OF_CONFIGFS` | `fpgautil -b x.bit.bin -o x.dtbo` carga bitstream + overlay sin rebuild |
+| Firmware | `/lib/firmware/xilinx/base/`: `base.dtbo` + `hardware_wrapper.bit.bin` (otro diseño); sin `dfx-mgr` | No se carga solo al arrancar |
+| Interrupciones | `CONFIG_UIO=y`, **`uio_pdrv_genirq` cargado como módulo** (sin `of_id`) | UIO sin rebuild: `modprobe uio_pdrv_genirq of_id=generic-uio` + nodos `generic-uio` en el `.dtbo` |
+| Driver DMA del kernel | `CONFIG_XILINX_DMA=y` | No poner al MCDMA un `compatible` de `xilinx_dma` en el `.dtbo` |
+
+**Conclusión: no hace falta regenerar la imagen.** Plan para la etapa 1 en PetaLinux:
+
+1. En el PC: `.bit` → `.bit.bin` con `bootgen` (Vitis), y un `.dtbo` propio (GPIO, MCDMA sin driver,
+   `zocl`).
+2. `scp` a la placa, `sudo fpgautil -b mcdma_ramp.bit.bin -o mcdma_ramp.dtbo`, `sudo modprobe zocl`.
+3. `make` en la placa con el código de `Linux/mcdma_user/` y `sudo ./ramp_test`, igual que en PYNQ.
+4. Después: UIO para las 4 interrupciones (GIC 61..64) en lugar del polling.
+
 ## Lo que viene después (según lo que salga)
 
 1. **Si la SD sirve tal cual** (`/dev/mem` libre y CMA): compilar en el PC, cargar el bitstream
@@ -131,4 +153,5 @@ Qué busco, línea por línea:
 - [x] Librería probada en PYNQ (`docs/08`: etapa 1, etapa 2 y exp. F).
 - [x] Reconocimiento A (SD desde el PC): PetaLinux 2022.2, FPGA Manager, `pl.dtbo` de otro diseño con `zocl`.
 - [ ] Reconocimiento B (proyecto y herramientas de PetaLinux): en el PC de casa no hay WSL ni VM.
-- [ ] Reconocimiento C (placa arrancada con PetaLinux).
+- [x] Reconocimiento C (placa arrancada con PetaLinux): `gcc`, `/dev/mem` libre, CMA 16 MB,
+      XRT 2.14 + `zocl.ko`, FPGA Manager con overlays, UIO como módulo. Sin rebuild.
