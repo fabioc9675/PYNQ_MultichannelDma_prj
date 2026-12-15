@@ -80,4 +80,5 @@ Carpetas generadas (ignoradas): `Projects/`, `bin/`, `Products/`, `Vitis/mcdma_p
 7. [Iteración 2 en Vitis: las rampas llegan a la DDR](docs/06_vitis_rampas.md)
 8. [Iteración 2 en PYNQ: las rampas en Python, con gráficas](docs/07_pynq_rampas.md)
 9. [Iteración 3: el MCDMA desde C en Linux, sin driver](docs/08_linux_c.md)
-10. [Iteración 3 en PetaLinux: reconocimiento](docs/09_petalinux.md)
+10. [Iteración 3 en PetaLinux: UIO, sin reconstruir la imagen](docs/09_petalinux.md)
+11. [KR260: 8 rampas → MCDMA → PetaLinux](docs/10_kria_kr260.md)

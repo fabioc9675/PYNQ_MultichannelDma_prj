@@ -407,6 +407,19 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           escalonado ~47 µs por canal. **`SR[23:16]` = cuenta atrás** hasta la siguiente IRQ
           (40 − 2/4/5/6 paquetes hechos tras el 2000). **Etapas PetaLinux 1–3 cerradas.**
           **Contraseñas** (ssh/sudo): las escribe el usuario, nunca Claude.
+- [ ] **KR260 (para un amigo del usuario):** `docs/10_kria_kr260.md`, archivos en `Kria/kr260_mcdma8/`.
+      8 rampas → FIFO paquete → switch 8:1 → MCDMA S2MM 8 canales, 64 bits → HP0, **encima del diseño
+      base de Kria del usuario** (`base_design/kria_bd.tcl` + `fan_pinout.xdc`/`uf_leds.xdc`, copias de
+      `C:\GitHub\KRIA_Starter_Guide`; las otras `.xdc` nombran puertos que el base no tiene).
+      `kr260_mcdma8_add.tcl` añade todo a clk_out1 100 MHz/`proc_sys_reset_1`; registros por el
+      `ps8_0_axi_periph` (HPM0_LPD) en 0x8010/0x8011/0x8012_0000; IRQ → `pl_ps_irq1` = GIC 136..143
+      (SPI 104..111). Overlay a mano (`fpga_full`, `afi0`, `clocking0` = clk 71, `zocl`, nodos
+      `generic-uio` con `reg` 2 celdas y 8 de IRQ), `uio_bind.sh` (`driver_override`), `shell.json`
+      para `xmutil`. C: `mcdma8.c/.h` (UIO `map0` + XRT BO, punteros 64 bits), `ramp_test`,
+      `stream8 [P] [coalesce] [pkts]` (P = 16 por defecto: stream ≤ 400 MB/s). Imagen del amigo
+      (`Kria_Petalinux_OS`, xilinx-k26-kr, initrd, `cma=900M`, gcc/xrt/zocl/fpgautil): sin rebuild.
+      Build en el PC: WNS +1.074, 8831 LUT, 8 URAM; C compilado para aarch64 sin warnings (stubs XRT).
+      **Nada probado en la KR260 todavía.**
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
       Vitis no sirve tal cual: guarda punteros de CPU en NXTDESC). Primero en el Linux de PYNQ
