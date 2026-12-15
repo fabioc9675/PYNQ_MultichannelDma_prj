@@ -350,6 +350,15 @@ dtc -I dtb -O dts mcdma_ramp.dtbo
 - La segunda línea lo vuelve a texto para que lo compares con el `base.dts`: debes ver
   `fragment@0..2` y en `__fixups__` las entradas `fpga_full`, `amba` y `clkc`. Es la misma forma
   que el overlay de la imagen.
+- Al pasarlo a texto sale `Warning (clocks_property): ... Could not get phandle node for (cell 1)`.
+  **Es normal**: en `clocks = <0xffffffff 0x0f>` el `0xffffffff` es un hueco que el kernel rellena al
+  aplicar el overlay, según la entrada `clkc` de `__fixups__` (`clocking0:clocks:0` = "en `clocks`,
+  posición 0, va el phandle de `clkc`"). El `base.dtbo` da el mismo aviso. Lo mismo pasa con los
+  `target = <0xffffffff>`, que resuelven `fpga_full` y `amba`.
+
+  Salida en la placa (la del usuario): `fragment@0` con `firmware-name = "mcdma_ramp.bit.bin"`,
+  `fragment@1` con `clocks = <0xffffffff 0x0f>` y `assigned-clock-rates = <0x5f5e100>`,
+  `fragment@2` con `zocl`, y los fixups `fpga_full`, `amba` (2) y `clkc` (2).
 
 ### 9.1.3 El puerto HP0
 
