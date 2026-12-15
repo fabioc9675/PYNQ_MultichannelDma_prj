@@ -931,33 +931,77 @@ por:
            NUM_RAMPS, NUM_RAMPS, RING_BDS, COALESCE);
 ```
 
-**Cambio 6 — Abrir los UIO y encender las interrupciones del MCDMA.** Entre el reset del MCDMA
-(paso 1) y el bucle que crea los anillos, añade:
+**Cambio 6 — Abrir los UIO y encender las interrupciones del MCDMA.** Son dos partes, las dos en
+`main()`, entre el reset del MCDMA y el `printf` del periodo. Hoy, en la copia de `stream_test.c`,
+esa zona es:
 
 ```c
-    /* 2. One UIO device per channel. Enable its interrupt: a previous run may
-          have left it disabled (an interrupt that nobody re-enabled). */
+    /* 1. Ramps stopped, MCDMA reset */
+    mmio_write(&gpio, GPIO_DATA, CTRL_WORD(0, RAMP_PERIOD));
+    if (mcdma_s2mm_reset(&mcdma))
+    {
+        printf("MCDMA reset did not finish\n");
+        return 1;
+    }
+
+    /* 2. One ring per channel, all its descriptors given to the DMA */
     for (int ch = 1; ch <= NUM_RAMPS; ch++)
     {
-        char name[16];
-
-        snprintf(name, sizeof name, "s2mm_ch%d", ch);
-        uio[ch] = uio_open(name);
-        if (uio[ch] < 0)
+        if (s2mm_chain_init(&rx[ch], &mem, RING_BDS, PKT_WORDS * 4))
             return 1;
-        uio_enable(uio[ch]);
-        pfd[ch - 1].fd = uio[ch];
-        pfd[ch - 1].events = POLLIN;
+        mcdma_s2mm_start(&mcdma, ch, &rx[ch]);
+        printf("ch%d: %d BDs at 0x%08X, buffers at 0x%08X\n", ch, RING_BDS, rx[ch].bd_phys, rx[ch].buf_phys);
     }
+    printf("period %d ...
 ```
 
-Y en el bucle de los anillos, entre `s2mm_chain_init(...)` y `mcdma_s2mm_start(...)`:
+Y debe quedar así (lo nuevo, marcado con `// NEW`; esas marcas no las escribas):
 
 ```c
-        cr = mmio_read(&mcdma, S2MM_CH_REG(ch, MCDMA_CR)) & ~MCDMA_CR_COALESCE_MASK;
-        cr |= ((uint32_t)COALESCE << MCDMA_CR_COALESCE_SHIFT) | MCDMA_CR_IOC_IRQ | MCDMA_CR_ERR_IRQ;
-        mmio_write(&mcdma, S2MM_CH_REG(ch, MCDMA_CR), cr);
+    /* 1. Ramps stopped, MCDMA reset (this also clears any interrupt left in SR) */
+    mmio_write(&gpio, GPIO_DATA, CTRL_WORD(0, RAMP_PERIOD));
+    if (mcdma_s2mm_reset(&mcdma))
+    {
+        printf("MCDMA reset did not finish\n");
+        return 1;
+    }
+
+    /* 2. One UIO device per channel. Enable its interrupt: a previous run may     // NEW
+          have left it disabled (an interrupt that nobody re-enabled). */         // NEW
+    for (int ch = 1; ch <= NUM_RAMPS; ch++)                                       // NEW
+    {                                                                             // NEW
+        char name[16];                                                            // NEW
+                                                                                  // NEW
+        snprintf(name, sizeof name, "s2mm_ch%d", ch);                             // NEW
+        uio[ch] = uio_open(name);                                                 // NEW
+        if (uio[ch] < 0)                                                          // NEW
+            return 1;                                                             // NEW
+        uio_enable(uio[ch]);                                                      // NEW
+        pfd[ch - 1].fd = uio[ch];                                                 // NEW
+        pfd[ch - 1].events = POLLIN;                                              // NEW
+    }                                                                             // NEW
+
+    /* 3. One ring per channel, its interrupts on (every COALESCE packets, and
+          errors), all its descriptors given to the DMA */
+    for (int ch = 1; ch <= NUM_RAMPS; ch++)
+    {
+        if (s2mm_chain_init(&rx[ch], &mem, RING_BDS, PKT_WORDS * 4))
+            return 1;
+        cr = mmio_read(&mcdma, S2MM_CH_REG(ch, MCDMA_CR)) & ~MCDMA_CR_COALESCE_MASK;                   // NEW
+        cr |= ((uint32_t)COALESCE << MCDMA_CR_COALESCE_SHIFT) | MCDMA_CR_IOC_IRQ | MCDMA_CR_ERR_IRQ; // NEW
+        mmio_write(&mcdma, S2MM_CH_REG(ch, MCDMA_CR), cr);                                             // NEW
+        mcdma_s2mm_start(&mcdma, ch, &rx[ch]);
+        printf("ch%d: %d BDs at 0x%08X, buffers at 0x%08X\n", ch, RING_BDS, rx[ch].bd_phys, rx[ch].buf_phys);
+    }
+    printf("period %d ...
 ```
+
+- **Parte A** — el bucle que abre los UIO: un `for` **nuevo y aparte**, entre la `}` del `if` del
+  reset y el bucle de los anillos.
+- **Parte B** — las tres líneas del `CR`: **dentro** del bucle de los anillos que ya existía,
+  después de `if (s2mm_chain_init(...)) return 1;` y antes de `mcdma_s2mm_start(...)`.
+- Los comentarios `/* 1. */` y `/* 3. */` cambian solo para que la numeración siga en orden.
+- Necesita el cambio 5 hecho (ahí se declaran `uio`, `pfd` y `cr`).
 
 Antes de arrancar el canal, como hacía `XMcdma_SetChanCoalesceDelay` en Vitis. El *delay* queda en
 0 (apagado): con un `COALESCE` que divide 2000 no hace falta. `mcdma_s2mm_start` lee el `CR` y le
