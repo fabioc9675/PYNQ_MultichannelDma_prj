@@ -320,6 +320,46 @@ que le des en `saxihp0_fpd_aclk`. La regla: **cada reloj con su reset** (100 MHz
 `proc_sys_reset_1/peripheral_aresetn`, 200 MHz con `proc_sys_reset_2`); un bloque a 100 MHz con el
 reset de 200 es un error típico que *Validate* no siempre detecta.
 
+**Relojes y resets de cada bloque nuevo** (todos a 100 MHz):
+
+| Bloque | Pines de reloj → `clk_wiz_0/clk_out1` | Pines de reset → `proc_sys_reset_1/peripheral_aresetn` |
+|---|---|---|
+| `axi_mcdma_0` | `s_axi_lite_aclk` (registros) y `s_axi_aclk` (SG y datos) | `axi_resetn` |
+| `ramp_gpio`, `ovf_gpio` | `s_axi_aclk` | `s_axi_aresetn` |
+| `axis_ramp_0..7` | `aclk` | `aresetn` |
+| `axis_data_fifo_0..7` | `s_axis_aclk` | `s_axis_aresetn` |
+| `axis_switch_0` | `aclk` | `aresetn` |
+| `axi_mem_intercon` | **todos**: `ACLK`, `S00_ACLK`, `S01_ACLK`, `M00_ACLK` | **todos**: `ARESETN`, `S00/S01/M00_ARESETN` |
+| `ps8_0_axi_periph` (del base) | solo los nuevos `M02_ACLK`, `M03_ACLK`, `M04_ACLK` | solo `M02/M03/M04_ARESETN` |
+| `zynq_ultra_ps_e_0` | `saxihp0_fpd_aclk` | — |
+
+En `ps8_0_axi_periph`, `ACLK`, `S00_ACLK`, `M00_ACLK` y `M01_ACLK` **siguen a 200 MHz**
+(`clk_out2`, `proc_sys_reset_2`), como en el base.
+
+**Cuidado con *Run Connection Automation*.** Al conectar el `S_AXI_LITE` del MCDMA o de los GPIO al
+`ps8_0_axi_periph`, propone **el reloj de ese interconnect, el de 200 MHz**. Dos formas de evitarlo:
+
+1. **Conectar a mano** (recomendado): sube *Number of Master Interfaces* del `ps8_0_axi_periph` a
+   5, arrastra `M02_AXI` → `axi_mcdma_0/S_AXI_LITE`, `M03_AXI` → `ramp_gpio/S_AXI`, `M04_AXI` →
+   `ovf_gpio/S_AXI`, y conecta los relojes y resets de la tabla.
+2. **Con la automatización**, cambiando en su ventana, para cada interfaz marcada, **Clock source
+   for Slave interface** a **`/clk_wiz_0/clk_out1 (100 MHz)`** (deja *Clock source for driving
+   Bridge IP* como esté). Después revisa que **no haya creado** un reset nuevo
+   (`rst_clk_wiz_0_100M` o parecido: bórralo y usa `proc_sys_reset_1`) ni un SmartConnect o
+   interconnect nuevo (todo cuelga del `ps8_0_axi_periph` que ya existe).
+
+**Comprobación** (consola Tcl; lista el reloj y el reset de todos los bloques nuevos):
+
+```tcl
+foreach c [get_bd_cells -regexp {axi_mcdma_0|ramp_gpio|ovf_gpio|axis_ramp_.|axis_data_fifo_.|axis_switch_0|axi_mem_intercon}] { foreach p [get_bd_pins -of_objects $c -filter {TYPE == clk || TYPE == rst}] { puts "[get_property NAME $c]/[get_property NAME $p] <- [get_bd_nets -quiet -of_objects $p]" } }
+foreach p {M02_ACLK M03_ACLK M04_ACLK M02_ARESETN M03_ARESETN M04_ARESETN} { puts "ps8_0_axi_periph/$p <- [get_bd_nets -quiet -of_objects [get_bd_pins ps8_0_axi_periph/$p]]" }
+```
+
+Todos los relojes deben salir en la red **`clk_wiz_0_clk_out1`** y todos los resets en
+**`proc_sys_reset_1_peripheral_aresetn`** (si conectaste a mano, el nombre de la red puede ser otro:
+lo que importa es que sea la misma para todos y que salga de `clk_out1` / `proc_sys_reset_1`).
+Ninguna línea debe quedar vacía después de `<-`.
+
 O todo de una vez, con el script que hace exactamente esa tabla (en la consola Tcl):
 
 ```tcl
