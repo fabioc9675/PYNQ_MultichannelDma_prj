@@ -389,7 +389,9 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           divide 2000. Mide CPU (`CLOCK_PROCESS_CPUTIME_ID`) y wake-ups. Predicción: PASS, 250 IRQs
           por canal, CPU 20–40 % (poca confianza), `CR 0x000801A1`. Exp. G: COALESCE 1/8/40.
           Probado: compila y enlaza sin warnings con `arm-linux-gnueabihf-gcc` de Vitis; sin modelo
-          simulado de UIO; el `.dtsi` no se compiló.
+          simulado de UIO. Placa: `.dtsi` compilado y cargado (`fpgautil -R` sin reiniciar): uio0..3 =
+          s2mm_ch1..4, `/proc/interrupts` GIC 61..64 Level a 0; al quitar el overlay viejo,
+          `OF: ERROR: memory leak ... refcount ... zyxclmm_drm` (inofensivo). Falta el paso 15.
           **Contraseñas** (ssh/sudo): las escribe el usuario, nunca Claude.
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de

@@ -751,6 +751,28 @@ Espero:
   contadores en **0**. Es la tabla de interrupciones del kernel: la columna del medio es el número
   del GIC (aquí sí 61..64), y verás los contadores subir cuando corras el programa.
 
+Salida en la placa (`fpgautil -R` funcionó sin reiniciar: el overlay anterior se había aplicado
+bien):
+
+```
+/sys/class/uio/uio0: s2mm_ch1
+/sys/class/uio/uio1: s2mm_ch2
+/sys/class/uio/uio2: s2mm_ch3
+/sys/class/uio/uio3: s2mm_ch4
+crw------- 1 root root 246, 0 ... /dev/uio0          (y uio1..3)
+ 53:          0          0     GIC-0  61 Level     s2mm_ch1
+ 54:          0          0     GIC-0  62 Level     s2mm_ch2
+ 55:          0          0     GIC-0  63 Level     s2mm_ch3
+ 56:          0          0     GIC-0  64 Level     s2mm_ch4
+```
+
+En `/proc/interrupts`: `53` es el número que Linux le da internamente, `0 0` las veces que llegó a
+cada núcleo, `GIC-0 61` el número del GIC (el de Vitis), `Level` el `4` del device tree y
+`s2mm_ch1` el nombre del nodo. En el `dmesg`, al quitar el overlay anterior, sale
+`OF: ERROR: memory leak, expected refcount 1 instead of 2 ... /axi/zyxclmm_drm`: el nodo de `zocl`
+seguía referenciado y el kernel no liberó su memoria (unos bytes; inofensivo, la otra cara del
+aviso `memory leak will occur if overlay removed`).
+
 ### 9.2.4 El programa: `irq_test.c`
 
 Mismo trabajo que `stream_test` (4 rampas, P = 8, 2000 paquetes por canal, anillo de 128 BDs), pero
