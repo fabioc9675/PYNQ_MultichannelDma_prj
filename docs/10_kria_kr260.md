@@ -295,7 +295,7 @@ lienzo para `axis_ramp`; doble clic para configurar):
 
 | # | Bloque | Configuración |
 |---|---|---|
-| 1 | `zynq_ultra_ps_e_0` | *PS-PL Configuration*: **AXI HP0 FPD** activado (128 bits, por defecto) y **IRQ1** (`pl_ps_irq1`) activado. `saxihp0_fpd_aclk` ← `clk_wiz_0/clk_out1` |
+| 1 | `zynq_ultra_ps_e_0` | Doble clic → *PS-PL Configuration*: en **PS-PL Interfaces → Slave Interface → AXI HP → AXI HP0 FPD** = 1 (128 bits, por defecto); en **General → Interrupts → PL to PS → IRQ1[0-7]** = 1 (**IRQ0[0-7]** ya está activado: es del `axi_intc_0` del diseño base, déjalo). Aparecen los pines `S_AXI_HP0_FPD`, `saxihp0_fpd_aclk` y `pl_ps_irq1[7:0]`. `saxihp0_fpd_aclk` ← `clk_wiz_0/clk_out1` |
 | 2 | **AXI MCDMA** `axi_mcdma_0` | MM2S **desactivado**; S2MM con **8 canales**; *Width of Buffer Length Register* **23**; **Address Width 64**; interrupciones por canal (por defecto) |
 | 3 | **AXI GPIO** `ramp_gpio` | ch1 *All Outputs* 32 bits, valor por defecto 0 (rampas paradas); *Dual*; ch2 *All Inputs* 32 bits |
 | 4 | **AXI GPIO** `ovf_gpio` | *All Inputs* 32 bits |
