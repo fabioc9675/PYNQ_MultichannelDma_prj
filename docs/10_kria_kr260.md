@@ -487,6 +487,15 @@ Todo lo nuevo va al reloj **`clk_wiz_0/clk_out1`** (100 MHz) y a su reset
 En `ps8_0_axi_periph`, `ACLK`, `S00_ACLK`, `M00_ACLK` y `M01_ACLK` **se quedan como están**
 (`clk_wiz_0/clk_out2`).
 
+> **Nota: un interconnect con dos relojes.** Es normal que el `ps8_0_axi_periph` quede con pines
+> en `clk_out2` (200 MHz) y otros en `clk_out1` (100 MHz). Un AXI Interconnect tiene **un reloj por
+> puerto**: cada `Mxx_ACLK` debe ser el reloj del bloque conectado a ese `Mxx_AXI`, y `S00_ACLK` el
+> de quien le habla (el PS). `M00` (`axi_intc_0`) y `M01` (LEDs) son del diseño base y siguen a
+> 200 MHz; `M02`, `M03` y `M04` van al MCDMA y a los GPIO, que son nuevos y corren a 100 MHz, así que
+> esos tres puertos van a `clk_out1`. Al ver relojes distintos, Vivado mete un conversor de reloj
+> dentro del interconnect en esos puertos: no hay que añadir nada. Lo mismo con los resets en d.2:
+> cada `Mxx_ARESETN` con el reset de su reloj.
+
 **d.2 — Resets.** Todos estos pines a **`proc_sys_reset_1/peripheral_aresetn`**:
 
 | Bloque | Pines de reset |
