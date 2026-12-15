@@ -710,6 +710,13 @@ Hace exactamente c, d, e y f, y al final imprime `SWITCH: ...` con los tres valo
 **h. Validar.** *Validate Design* (F6, o el botón del check): **sin errores**. Los *critical
 warnings* de direcciones no asignadas se arreglan con *Address Editor → Assign All*.
 
+**Síntesis global.** En *Sources*, clic derecho en `kria_bd` → **Generate Output Products...** →
+*Synthesis Options*: **Global** → **Generate**. Así el bitstream sintetiza todo el diseño en un solo
+run (`synth_1`) en lugar de un run por cada IP (unos 34): en un build desde cero, como el de
+`-recreate`, es más rápido. Queda guardado **en el `.bd`** (`"synth_flow_mode": "None"`; con
+*Out of context per IP* sería `"Hierarchical"`), así que viaja con git. A cambio, tras un cambio
+pequeño en el BD se resintetiza todo.
+
 **i. El wrapper.** En *Sources*, clic derecho en `kria_bd` → *Create HDL Wrapper* → **Let Vivado
 manage wrapper and auto-update**. Se crea `BD/kria_bd/hdl/kria_bd_wrapper.vhd` y queda como *top*
 (en negrita). *File → Save Block Design* (Ctrl+S).
