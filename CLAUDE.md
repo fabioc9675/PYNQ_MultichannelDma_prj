@@ -335,6 +335,10 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           0x40400000/0x40410000, `RegisterControl_leds` en 0x43C00000, `zocl`, firmware
           `hardware_wrapper.bit.bin`). Sin WSL ni VM en ese PC (bloque B no se puede). Camino probable:
           SD tal cual + `fpgautil` con nuestro bitstream y un `.dtbo` propio. Falta el bloque C (placa).
+          **Dónde se construye PetaLinux:** en un servidor de la oficina (VM Linux); en el PC de casa
+          hay una VM con PetaLinux pero sin espacio (una imagen ocupa ~64 GB). El usuario prefiere
+          **no regenerar** la imagen: intentar primero todo sin rebuild (bitstream `.bit.bin` con
+          `bootgen` y `.dtbo` con `dtc`, ambos en `D:\Xilinx\Vitis\2022.2\bin`).
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
       Vitis no sirve tal cual: guarda punteros de CPU en NXTDESC). Primero en el Linux de PYNQ
