@@ -279,7 +279,7 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           en los 4 canales, plano antes y después: las pérdidas van en bloque al principio de cada
           paquete. Repetición estable: 2142/2286/2430/2574 (+144). **Iteración 2 cerrada** (Vitis y PYNQ).
 
-- [ ] **Iteración 3 (en curso):** guía `docs/08_linux_c.md`, código en `Linux/mcdma_user/` (lo escribe
+- [x] **Iteración 3 (cerrada):** guía `docs/08_linux_c.md`, código en `Linux/mcdma_user/` (lo escribe
       el usuario; compila en la placa con `make`, corre con `sudo`). Placa (PYNQ 3.1.1, kernel
       6.6.10-xilinx-v2024.1): sin `CONFIG_STRICT_DEVMEM`, headers del kernel en `/lib/modules/.../build`,
       XRT 2.17 (`/usr/include/xrt`), CMA 128 MB (solo 22 MB libres con kernels de Jupyter abiertos).
@@ -323,7 +323,7 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           muestras +144 por canal (como la celda 7 PYNQ), **0 descartados y 0 saltos de TUSER**: el
           polling en Linux sigue al DMA incluso con un paquete cada ~5,8 µs. **Parte PYNQ de la
           iteración 3 cerrada.** Código de las etapas 1–2 del usuario en el repo (idéntico a la guía).
-  - [ ] PetaLinux (`docs/09_petalinux.md`): escrito solo el reconocimiento (comandos de lectura: SD
+  - [x] PetaLinux (`docs/09_petalinux.md`): escrito solo el reconocimiento (comandos de lectura: SD
         desde el PC, proyecto/herramientas en el PC de casa, placa arrancada). El usuario lo hará en
         casa (PYNQ-Z1, Vivado en `D:\Xilinx`); no recuerda la versión de PetaLinux de su SD. Con la
         salida se decide: SD tal cual (`/dev/mem` + `fpgautil` + capa `petalinux_mem.c`) o proyecto
@@ -407,7 +407,7 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           escalonado ~47 µs por canal. **`SR[23:16]` = cuenta atrás** hasta la siguiente IRQ
           (40 − 2/4/5/6 paquetes hechos tras el 2000). **Etapas PetaLinux 1–3 cerradas.**
           **Contraseñas** (ssh/sudo): las escribe el usuario, nunca Claude.
-- [ ] **KR260 (para un amigo del usuario):** `docs/10_kria_kr260.md`, archivos en `Kria/kr260_mcdma8/`.
+- [x] **KR260 (para un amigo del usuario; cerrada):** `docs/10_kria_kr260.md`, archivos en `Kria/kr260_mcdma8/`.
       8 rampas → FIFO paquete → switch 8:1 → MCDMA S2MM 8 canales, 64 bits → HP0, **encima del diseño
       base de Kria del usuario** (`base_design/kria_bd.tcl` + `fan_pinout.xdc`/`uf_leds.xdc`, copias de
       `C:\GitHub\KRIA_Starter_Guide`; las otras `.xdc` nombran puertos que el base no tiene).
@@ -458,7 +458,7 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         `-I/usr/include/xrt`), `zocl.ko` en `extra/` (sin cargar: lo trae el overlay), `card0` = DisplayPort,
         `uio0..3` = `axi-pmon`. `cmdline` dice `root=/dev/ram0` pero `/` es **`/dev/sda2` ext4** (SD por USB):
         `/home` persiste. Activa `k26-starter-kits`; `kria_mcdma` = app vieja del usuario, inactiva (no estorba).
-  - [ ] **Proyecto Hog `Top/kr260_mcdma8`** (el usuario quiere construir él en la GUI, con Hog, y
+  - [x] **Proyecto Hog `Top/kr260_mcdma8`** (build y placa OK; sin probar: XSA con `EXPORT_XSA=true` y build desde clon limpio) (el usuario quiere construir él en la GUI, con Hog, y
         conservar el build por comandos; la guía es para su amigo: **autocontenida**, sin depender
         de las otras guías ni de la historia del proyecto). `hog.conf` con PART/BOARD_PART
         (`kr260_som` 1.1; los board files vienen con Vivado 2022.2 en `data/xhub/boards`, no hace
@@ -476,12 +476,20 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         iteraciones): qué se construye, qué hace falta, §10.0 conceptos (AXI4-Stream, rampa, MCDMA
         S2MM con descriptores/anillo/registros, coalescing, overlay/UIO/XRT), sin "iteraciones",
         Z1/Z2 como requisito ni enlaces a otras guías.
-- [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
+- [x] **Plan original de la iteración 3 (hecho: PYNQ, PetaLinux Z1 y KR260):** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
       Vitis no sirve tal cual: guarda punteros de CPU en NXTDESC). Primero en el Linux de PYNQ
       (`gcc` en la placa, `/dev/mem`, mismo bitstream); después en **PetaLinux**: registros por
       UIO o `/dev/mem`, buffers en `reserved-memory` o u-dma-buf, deshabilitar el nodo del
       `xilinx_dma` del kernel en `system-user.dtsi`, y 8 IRQs = 8 nodos UIO (o polling /
       `TXINT_SER`/`RXINT_SER`). Sirve para el loopback y para las rampas.
+- [x] **`refactor_mcdma/`** (a pedido del usuario, referencia para un repo nuevo de la KR260 que hará en casa,
+      escribiendo él el código): el C de `Kria/kr260_mcdma8/sw/` en tres capas: `driver/` (`mcdma`, `ramps`,
+      `regs.h`: solo registros y direcciones físicas, sin Linux; canal `s2mm_chan_t` con init/set_irq/start/
+      next_done/rearm/ack_irq/dropped), `platform/` (`uio` con `uio_irq_wait_any`, `dmamem_xrt`) y `app/`
+      (`ramp_test`, `stream8` con `full`). `sim/sim_platform.c` sustituye a `platform/` en el PC (modelo con
+      interrupciones por coalescing). Compilado aarch64 sin warnings; contra el modelo (mingw): todo PASS,
+      fallas detectadas. **No corrido en la KR260.**
+- [x] **Proyecto cerrado:** `devFabian` fusionada en `main` con el tag `v1.0.0`.
 
 Actualiza esta sección al cerrar cada etapa.
