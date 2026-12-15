@@ -296,8 +296,6 @@ Vas a ver tres fragmentos y dos secciones especiales:
 
 /* Fragment 0: program the PL with this file from /lib/firmware */
 &fpga_full {
-	#address-cells = <2>;
-	#size-cells = <2>;
 	firmware-name = "mcdma_ramp.bit.bin";
 };
 
@@ -324,7 +322,13 @@ Vas a ver tres fragmentos y dos secciones especiales:
 - `/dts-v1/;` es la versión del formato; `/plugin/;` dice que es un overlay, no un árbol completo.
 - **`&fpga_full { ... }`** es la forma corta de escribir un fragmento: "pega esto en el nodo
   cuya etiqueta es `fpga_full`". `dtc` lo convierte en `fragment@0` con su `target` y su fixup.
-- Las `#address-cells`/`#size-cells` de `fpga_full` copian las del `base.dtbo`.
+- **No pongas `#address-cells`/`#size-cells` en `&fpga_full`**, aunque el `base.dtbo` las traiga
+  (con 2). En el árbol de la placa ese nodo ya las tiene (con 1), y **un overlay no puede cambiarlas
+  en un nodo que ya existe**: el kernel rechaza el overlay entero con
+  `OF: overlay: ERROR: changing value of #address-cells is not allowed in /fpga-full`, y `fpgautil`
+  dice `Failed to apply Overlay` pero carga el bitstream igual (sin FCLK0 ni `zocl`). Nos pasó en
+  la primera carga. Cada propiedad del árbol cargado se puede leer como archivo:
+  `hexdump -C "/proc/device-tree/fpga-full/#address-cells"`.
 - `clocking0:` (antes de las llaves) es una **etiqueta**, para que otros nodos puedan referirse a
   este reloj; `#clock-cells = <0>` dice que da un solo reloj.
 
@@ -477,13 +481,15 @@ Salida esperada: la de la etapa 1 de [08_linux_c.md](08_linux_c.md) (8/8, `STATU
 memoria DMA en **`phys 0x1F......`**, que es donde está la CMA de esta imagen (16 MB en
 `0x1F000000`).
 
-Para quitar el diseño: `sudo fpgautil -R`. Al reiniciar la placa también se pierde y hay que
+Si un intento falla, quita lo que quedó con `sudo fpgautil -R` antes de repetir (borra la carpeta
+`full` de `overlays/`). Para quitar el diseño: `sudo fpgautil -R`. Al reiniciar la placa también se pierde y hay que
 repetir el paso 10.
 
 ### Si algo falla
 
 | Síntoma | Causa probable | Qué hacer |
 |---|---|---|
+| `Failed to apply Overlay`, en `dmesg` `changing value of #address-cells is not allowed` | El overlay redefine propiedades de un nodo existente | Quitarlas del `.dtsi`, `sudo fpgautil -R` y cargar otra vez |
 | `fpgautil`: firmware no encontrado | `firmware-name` distinto del nombre del archivo | Los dos deben ser `mcdma_ramp.bit.bin` |
 | `dtc`: `Reference to non-existent node or label "fpga_full"` | Faltó `-@` al compilar | Recompilar con `-@` |
 | `xrtDeviceOpen(0) failed` | No hay `/dev/dri`: `zocl` no se cargó | `sudo modprobe zocl` y mirar `dmesg` |

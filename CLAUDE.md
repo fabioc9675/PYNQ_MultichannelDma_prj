@@ -360,6 +360,12 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           `hp_ports.py` (ancho de HP0 lo fija el FSBL del diseño viejo; `--fix`); `fpgautil -b -o`.
           Probado por mí: bootgen en el PC y el `.dtsi` con el `dtc` de la placa. Riesgo: `xrtBOAlloc`
           sin `xclbin` en zocl 2.14 (plan B: `mem=` en `uEnv.txt` + `/dev/mem`).
+          Placa: `.dtbo` compilado (el warning de phandle al descompilar es normal: hueco de fixup);
+          HP0..3 a 64 bits (valores de reset). **1.ª carga falló**: `#address-cells = <2>` en
+          `&fpga_full` (copiado del `base.dtbo`) choca con el 1 del árbol base → `OF: overlay: ERROR:
+          changing value of #address-cells is not allowed in /fpga-full`; `fpgautil` cargó el bitstream
+          igual (sin fclk ni zocl, sin `/dev/dri`). Corregido en la guía (quitar esas líneas,
+          `fpgautil -R`, recargar). `zocl` ya cargado con `modprobe`.
           **Contraseñas** (ssh/sudo): las escribe el usuario, nunca Claude.
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
