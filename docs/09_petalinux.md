@@ -1529,6 +1529,41 @@ Con `COALESCE` 1 es una interrupción cada ~10 µs entre los 4 canales; si Linux
 tiempo, no se pierde nada: el siguiente recorrido del anillo recoge todos los paquetes
 completos (lo dirá `up to N packets each`). Con 128 BDs hay 5 ms de margen por canal.
 
+#### Resultado en la placa
+
+Los tres, PASS (0 descartados, 0 perdidas, `last sample 1023999`):
+
+| `COALESCE` | IRQs por canal (programa; `/proc/interrupts` +1) | Paquetes por IRQ (máx.) | CPU | Veces dormido | Wake-ups | Fin del último | `SR` al final |
+|---|---|---|---|---|---|---|---|
+| 1 | 1989 / 1720 / 1590 / 1430 | 3 | **100 %** | **1** | 2058 | 81 985 µs | `0x00010120` |
+| 8 | 250 / 250 / 250 / 250 (+0) | 9–10 | 27,5 % | 250 | 499 | 82 016 µs | `0x00060100` (ch4 `0x00050100`) |
+| 40 | 50 / 50 / 50 / 50 (+0) | 42–45 | **13,2 %** | 50 | 99 | 82 137 µs | `0x00260100` .. `0x00220100` |
+
+- **Coste de una interrupción en Linux.** Con 8 y 40: 1000 × (8*p* + *f*) = 22,6 ms y
+  200 × (40*p* + *f*) = 10,9 ms → **~15 µs fijos por interrupción** (despertar al proceso, `poll`,
+  `read`, `write`) y **~1 µs por paquete** (revisarlo y re-armarlo). En Vitis eran ~1,7 µs fijos: la
+  diferencia es el precio del sistema operativo. Los ~8 ms de los 8000 paquetes no se quitan con
+  ningún coalescing: el suelo es ~10 % de CPU. (La CPU medida es la del proceso; el *handler* del
+  kernel no entra.)
+- **`COALESCE` 1: Linux no da abasto, y no pierde nada.** Una interrupción cada ~10 µs con ~15 µs
+  fijos cada una: el proceso **no se durmió nunca** (1 vez en 2058 vueltas) y usó el 100 %, como el
+  polling pero pagando las llamadas al sistema. Aun así, 0 pérdidas: cada recorrido recoge todos los
+  BDs completos (hasta 3) y el anillo da 5 ms de margen. **Interrumpir por paquete sale peor que el
+  polling.**
+- **Menos de 2000 interrupciones, y menos cuanto más alto el canal.** `IOC` es un bit, no un
+  contador: varios paquetes que terminan antes de que el programa lo borre son **una** interrupción.
+  El programa atiende 1 → 4 en cada vuelta: el ch4 se borra el último y junta más (1430). El kernel
+  cuenta **una más por canal**: la del paquete que la rampa termina tras pararse, cuando el programa
+  ya no espera; queda marcada en el `SR` final (`IOC`, bit 5).
+- **`COALESCE` 40: más latencia.** Revisar 40+ paquetes lleva ~45 µs por canal, uno tras otro: los
+  cuatro terminan escalonados ~47 µs (81 999 → 82 137 µs), y en ese tiempo llegan más (42–45 por
+  interrupción).
+- **El campo `SR[23:16]` es una cuenta atrás** hasta la siguiente interrupción: 0x26/0x24/0x23/0x22
+  = 40 − 2/4/5/6, los paquetes que cada rampa hizo después del 2000 (más cuanto más tarde se paró
+  el canal). Con `COALESCE` 8 era 8 − 2 = 6; con 1, 1 (recargado tras la última).
+- **Conclusión:** en Linux el coalescing es lo que hace que las interrupciones valgan la pena; un
+  valor de 8–40 deja la mayor parte de un núcleo libre a cambio de 50–200 µs de latencia.
+
 ## Checklist
 
 - [x] Librería probada en PYNQ (`docs/08`: etapa 1, etapa 2 y exp. F).
@@ -1541,4 +1576,5 @@ completos (lo dirá `up to N packets each`). Con 128 BDs hay 5 ms de margen por 
 - [x] Etapa 2 en PetaLinux: `stream_test` sin cambios: PASS, 16 MB, 0 descartados, 81 949 µs.
 - [x] Etapa 3 en PetaLinux: UIO para las IRQ (GIC 61..64), `irq_test` con `poll()`: PASS, 250 IRQs
       por canal, CPU 27,5 % (polling ~100 %), 82 016 µs.
-- [ ] Experimento G: `COALESCE` 1 / 8 / 40.
+- [x] Experimento G: `COALESCE` 1 / 8 / 40 → CPU 100 / 27,5 / 13,2 %; ~15 µs fijos por IRQ + ~1 µs
+      por paquete; con 1 el proceso no duerme nunca (peor que polling), sin pérdidas.

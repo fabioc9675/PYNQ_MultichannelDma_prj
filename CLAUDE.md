@@ -398,7 +398,14 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           0 descartados, **250 IRQs/canal** (`/proc/interrupts` +250, todas en CPU0), hasta 9–10
           paquetes por IRQ, fin 81 966–82 016 µs, **CPU 27,5 %** (polling ~100 %, Vitis 20,6 %),
           499 wake-ups pero 250 sueños (ráfagas de los 4 canales), CR 0x000801A1, SR 0x00060100
-          (`[23:16]` = 6, 5 en ch4: 2–3 paquetes tras parar). Falta el exp. G (COALESCE 1/40).
+          (`[23:16]` = 6, 5 en ch4: 2–3 paquetes tras parar).
+    - [x] Exp. G (COALESCE 1/8/40): PASS los tres; CPU **100 / 27,5 / 13,2 %**; IRQs 1989..1430 / 250 /
+          50 (con 1 se juntan: `IOC` es un bit; menos en ch4, atendido el último; el kernel cuenta +1
+          por canal, el paquete tras parar). Ajuste: **~15 µs fijos por IRQ en Linux** (Vitis ~1,7) +
+          ~1 µs por paquete → suelo ~10 %. Con 1 el proceso **no duerme nunca** (1 sueño en 2058
+          vueltas): peor que polling, pero 0 pérdidas (recorridos de hasta 3 BDs). Con 40, fin
+          escalonado ~47 µs por canal. **`SR[23:16]` = cuenta atrás** hasta la siguiente IRQ
+          (40 − 2/4/5/6 paquetes hechos tras el 2000). **Etapas PetaLinux 1–3 cerradas.**
           **Contraseñas** (ssh/sudo): las escribe el usuario, nunca Claude.
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
