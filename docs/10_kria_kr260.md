@@ -567,6 +567,7 @@ canales 1..4, del `ovf_gpio` para 5..8. Por eso el orden importa:
 
 | Desde | → A |
 |---|---|
+| `ramp_gpio/gpio_io_o[31:0]` (despliega `GPIO`) | `ctrl[31:0]` de `axis_ramp_0` … `axis_ramp_7` (las 8, el mismo cable) |
 | `concat_ovf_lo/dout[31:0]` | `ramp_gpio/gpio2_io_i[31:0]` (despliega `GPIO2`) |
 | `concat_ovf_hi/dout[31:0]` | `ovf_gpio/gpio_io_i[31:0]` (despliega `GPIO`) |
 
