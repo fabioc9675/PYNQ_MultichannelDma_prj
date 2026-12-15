@@ -420,6 +420,24 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
       (`Kria_Petalinux_OS`, xilinx-k26-kr, initrd, `cma=900M`, gcc/xrt/zocl/fpgautil): sin rebuild.
       Build en el PC: WNS +1.074, 8831 LUT, 8 URAM; C compilado para aarch64 sin warnings (stubs XRT).
       **Nada probado en la KR260 todavía.**
+  - [ ] **Proyecto Hog `Top/kr260_mcdma8`** (el usuario quiere construir él en la GUI, con Hog, y
+        conservar el build por comandos; la guía es para su amigo: **autocontenida**, sin depender
+        de las otras guías ni de la historia del proyecto). `hog.conf` con PART/BOARD_PART
+        (`kr260_som` 1.1; los board files vienen con Vivado 2022.2 en `data/xhub/boards`, no hace
+        falta `boards/`). **`BOARD_CONNECTIONS` en `post-creation.tcl`**: en `hog.conf` Hog lo pone
+        antes que `BOARD_PART` y este lo borra (visto en la prueba). Listas: `axis_ramp.vhd`,
+        `constraints.con` (fan/LEDs), y las líneas del BD y del wrapper comentadas hasta que el
+        usuario cree `BD/kria_bd` en la GUI (*Create Block Design* con *Directory* = `<repo>/BD`,
+        luego `source kria_bd.tcl`, que usa el BD vacío, y el añadido a mano o con el `.tcl`).
+        `post-bitstream.tcl` copia `.bit`/XSA a `Kria/kr260_mcdma8/out/` + `version.txt`.
+        `.gitignore`: reglas de `BD/kria_bd` como los otros BD. `build.tcl` queda como vía sin Hog.
+        Probado en una copia aislada (clon en el scratchpad): CREATE, el BD por Tcl como en la GUI
+        (switch 1/0/0x7, `.bd` y wrapper en `BD/kria_bd`, git solo ve esos dos). El `WORKFLOW` de
+        prueba lo paré a pedido del usuario: **él construye en la GUI con la guía**; no lanzar builds.
+        `docs/10` reescrita **autocontenida** (el usuario lo pidió: su amigo no conoce las
+        iteraciones): qué se construye, qué hace falta, §10.0 conceptos (AXI4-Stream, rampa, MCDMA
+        S2MM con descriptores/anillo/registros, coalescing, overlay/UIO/XRT), sin "iteraciones",
+        Z1/Z2 como requisito ni enlaces a otras guías.
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
       Vitis no sirve tal cual: guarda punteros de CPU en NXTDESC). Primero en el Linux de PYNQ

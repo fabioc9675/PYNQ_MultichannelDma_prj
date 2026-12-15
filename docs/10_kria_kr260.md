@@ -1,31 +1,145 @@
 # 10. KR260: 8 rampas → AXI MCDMA → PetaLinux (C, UIO, XRT)
 
-Es la misma idea que las iteraciones 2 y 3 (rampas en el PL, MCDMA solo S2MM, C en espacio de
-usuario), llevada a la **Kria KR260** (Zynq UltraScale+, `xck26-sfvc784-2LV-c`) con **8 canales**
-y montada **encima del diseño base de Kria** (`kria_bd.tcl`, copiado de `KRIA_Starter_Guide` a
-`Kria/kr260_mcdma8/base_design/`: `clk_wiz` 100/200 MHz, `axi_intc`, LEDs `uf_leds` y ventilador
-por HPM0_LPD).
+Esta guía es **completa por sí sola**: explica qué se construye, qué necesitas y cada paso, desde
+clonar el repositorio hasta ver los datos en la placa. No hace falta leer nada más del repo.
+
+## Qué vas a construir
+
+Un sistema de adquisición de prueba en la **Kria KR260** (SOM K26, Zynq UltraScale+,
+`xck26-sfvc784-2LV-c`):
+
+- En la **lógica programable (PL)**, **8 generadores de rampa** hacen de ADC: cada uno produce
+  muestras a un ritmo fijo y las agrupa en paquetes. Como el valor es una rampa (0, 1, 2, …), en
+  la DDR se puede comprobar que no falta ni sobra ninguna muestra.
+- Un **AXI MCDMA** (*Multichannel DMA* de Xilinx) escribe los paquetes en la **DDR**, cada canal
+  en sus propios buffers, sin que la CPU copie nada.
+- En **Linux (PetaLinux)**, un programa en **C en espacio de usuario**, sin driver del kernel
+  para el DMA, prepara los buffers, arranca las rampas, recibe una interrupción cada pocos
+  paquetes, revisa los datos y devuelve los buffers al DMA. Así, en continuo.
+
+Todo se monta **encima del diseño base de Kria** (`kria_bd`: PS, relojes de 100 y 200 MHz,
+controlador de interrupciones, LEDs y ventilador), que viene en el repo.
+
+## Qué necesitas
+
+| | |
+|---|---|
+| Placa | **KR260** con fuente, cable Ethernet (o USB-UART, 115200) |
+| SD | Una imagen **PetaLinux 2022.2 para K26/KR260** que tenga: FPGA Manager (`fpgautil`, y `xmutil`/`dfx-mgr` si quieres la opción A del paso 9), `gcc` y `make`, **XRT** (`xrt`, `xrt-dev`) con el driver **`zocl`**, el driver **UIO** (`uio_pdrv_genirq`) y una **CMA** grande (`cma=` en la línea de arranque). La imagen `Kria_Petalinux_OS` cumple todo (`cma=900M`): **no hace falta reconstruir PetaLinux**. El paso 7 comprueba tu imagen |
+| PC | Windows con **Vivado 2022.2** y **Vitis 2022.2** (para `bootgen`), **Git for Windows** (Git Bash) |
+| Compilar el overlay | `dtc`: en la placa (si la imagen lo trae) o en cualquier Linux (`sudo apt install device-tree-compiler`) |
 
 Todo lo necesario está en [`Kria/kr260_mcdma8/`](../Kria/kr260_mcdma8):
 
 | Archivo | Qué es | Dónde se usa |
 |---|---|---|
 | `src/axis_ramp.vhd` (raíz del repo) | La rampa: genera un "ADC" por canal | Vivado (module reference) |
-| `base_design/kria_bd.tcl` | El block design base de Kria (copia de `KRIA_Starter_Guide`) | Vivado (consola Tcl) |
+| `base_design/kria_bd.tcl` | El block design base de Kria (PS, relojes, interrupciones, LEDs, ventilador) | Vivado (consola Tcl) |
 | `base_design/constraints/fan_pinout.xdc`, `uf_leds.xdc` | Pines del ventilador y de los LEDs del base | Vivado (constraints) |
 | `kr260_mcdma8_add.tcl` | Añade las 8 rampas, el MCDMA y lo demás al `kria_bd` | Vivado (consola Tcl) |
-| `build.tcl` | Todo de una vez en batch: proyecto, base, añadido, bitstream, XSA (en `out/`) | Vivado batch |
+| `Top/kr260_mcdma8/` (raíz del repo) | El proyecto Hog: `hog.conf`, listas de fuentes y *hooks* | `./hog.sh` y la GUI (§10.2) |
+| `build.tcl` | Alternativa sin Hog: proyecto, base, añadido, bitstream, XSA (en `out/`) | Vivado batch |
 | `kr260_mcdma8.dtsi` | Device tree overlay: bitstream, reloj, AFI, `zocl`, UIO | `dtc` → `.dtbo` |
 | `shell.json` | Descripción del "app" para `xmutil`/`dfx-mgr` | placa |
 | `uio_bind.sh` | Engancha los nodos `generic-uio` al driver UIO | placa |
 | `sw/` (`mcdma8.h/.c`, `ramp_test.c`, `stream8.c`, `Makefile`) | Librería y programas en C | placa (`make`) |
 
-**No hace falta reconstruir PetaLinux** si la imagen es la de `Kria_Petalinux_OS` (la revisé:
-`CONFIG_SUBSYSTEM_FPGA_MANAGER=y`, y en el rootfs `gcc`/`make`
-(`packagegroup-core-buildessential`), `xrt`, `xrt-dev`, `zocl`, `fpga-manager-script`
-(`fpgautil`), `packagegroup-petalinux-som` (`xmutil`, `dfx-mgr`) y `cma=900M`).
+La rama de git es **`devFabian`**.
 
 ---
+
+## 10.0 Conceptos
+
+Lo mínimo para entender el diseño y leer la salida de los programas.
+
+### AXI4-Stream
+
+Es el bus de datos entre los bloques del PL: sin direcciones, solo un flujo de palabras. Señales:
+
+| Señal | Significado |
+|---|---|
+| `TDATA` (32 bits) | la palabra |
+| `TVALID` / `TREADY` | la palabra pasa en el ciclo en que **los dos** están a 1 (el que recibe puede frenar al que envía bajando `TREADY`) |
+| `TLAST` | marca la última palabra de un **paquete** |
+| `TDEST` (4 bits) | a quién va el paquete: el MCDMA lo usa para elegir el **canal** (`TDEST` 0 → canal 1, …, 7 → canal 8) |
+| `TID` (8), `TUSER` (16) | etiquetas libres; el MCDMA las guarda junto al paquete (*sideband*) |
+
+### La rampa (`src/axis_ramp.vhd`)
+
+Un bloque VHDL por canal, con dos *generics*: `CHANNEL` (1..8) y `PKT_WORDS` (512).
+
+- Entrada `ctrl` (32 bits, de un AXI GPIO): bit `CHANNEL − 1` = **enable** de esa rampa;
+  `[31:16]` = **periodo** P en ciclos de 100 MHz (P = 100 → una muestra por µs).
+- Cada P ciclos genera una muestra. `TDATA` = **canal en `[31:28]`** y **número de muestra en
+  `[27:0]`**, que sigue contando de un paquete al siguiente. Paquetes de 512 palabras (2 KB).
+- `TUSER` = **número de paquete**, `TDEST` = canal − 1, `TID` = canal.
+- Como un ADC de verdad, **no espera**: si en el momento de la muestra la salida está ocupada
+  (`TREADY` = 0 demasiado tiempo), la muestra se pierde y suma 1 en su salida **`overflow`**
+  (8 bits, se queda en 255). En los datos se ve como un salto en la rampa.
+- Al activar el enable empieza desde la muestra 0; al quitarlo termina el paquete en curso.
+
+### El AXI MCDMA en modo S2MM con *scatter-gather*
+
+**S2MM** (*stream to memory-mapped*) es la dirección "del stream a la DDR"; aquí no usamos la
+otra (MM2S). El MCDMA no tiene una dirección de destino fija: cada canal sigue una **lista de
+descriptores** en la DDR que le preparamos nosotros. Cada descriptor (64 bytes, alineado a 64)
+dice dónde escribir **un paquete**:
+
+| Offset | Campo | Quién lo escribe |
+|---|---|---|
+| `0x00`/`0x04` | `NXTDESC` (64 bits): dirección **física** del siguiente descriptor | el programa |
+| `0x08`/`0x0C` | `BUFFER_ADDRESS` (64 bits): dirección **física** del buffer | el programa |
+| `0x14` | `CONTROL`: tamaño del buffer en bytes | el programa |
+| `0x18` | `STATUS`: bit 31 **`Cmplt`**, bits 30..28 errores, bit 27 `SOF`, bit 26 `EOF`, `[22:0]` bytes recibidos | el DMA |
+| `0x1C` | *sideband*: `TID` `[31:24]`, `TDEST` `[19:16]`, `TUSER` `[15:0]` del paquete | el DMA |
+
+Un paquete completo de 2 KB deja `STATUS = 0x8C000800` (`Cmplt` + `SOF` + `EOF` + 0x800 bytes).
+
+Los descriptores de un canal forman un **anillo** (el último apunta al primero). Dos registros
+del canal mandan:
+
+- **`CURDESC`**: por dónde empieza el DMA (se escribe una vez, antes de arrancar).
+- **`TAILDESC`**: hasta dónde puede llegar. Escribirlo **arranca o reanuda** el canal. Cuando el
+  DMA completa el descriptor de la cola, se para (*idle*).
+
+El trabajo del programa en continuo es: esperar descriptores con `Cmplt`, revisar el paquete,
+**borrar su `STATUS`** (el DMA no acepta un descriptor que ya tiene `Cmplt`) y **mover `TAILDESC`**
+a él: así el DMA siempre tiene descriptores libres por delante. Si se le acaban, los paquetes que
+llegan a ese canal **se descartan** (no frena el stream) y se cuentan en un registro
+(`PKTDROP`).
+
+Registros (base del MCDMA + `0x500` para S2MM; los de canal, + `(canal − 1) × 0x40`):
+
+| Offset | Registro | Para qué |
+|---|---|---|
+| `0x500` | `CCR` | bit 0 `RS` (en marcha), bit 2 `RESET` |
+| `0x504` | `CSR` | bit 0 `Halted`, bit 1 `Idle` |
+| `0x508` | `CHEN` | un bit por canal habilitado |
+| `0x510` | `ERR` | errores comunes |
+| `0x514` | `CPKTDROP` | paquetes descartados, todos los canales |
+| `0x540` | `CR` canal | bit 0 `Fetch` (arrancar el canal); bits 5..7 habilitan las IRQ (`IOC`, `Delay`, `Err`); `[23:16]` **coalescing** |
+| `0x544` | `SR` canal | bits 5..7 IRQ pendientes (se borran escribiendo 1); bit 4 *packet drop*; bit 0 canal idle; `[23:16]` paquetes que faltan para la siguiente IRQ |
+| `0x548`/`0x54C` | `CURDESC` | (64 bits) |
+| `0x550`/`0x554` | `TAILDESC` | (64 bits; el programa escribe la parte baja y luego la alta, en el mismo orden que el driver de Xilinx) |
+| `0x558` | `PKTDROP` canal | descartados en ese canal (**se borra al leerlo**) |
+
+**Interrupciones y *coalescing*.** Cada canal tiene su interrupción. Con *coalescing* N, el canal
+avisa **cada N paquetes** (la interrupción `IOC`), no en cada uno: menos interrupciones, menos CPU.
+
+### Linux sin driver del DMA
+
+El kernel trae un driver para el MCDMA (`xilinx_dma`), pero está pensado para otros drivers del
+kernel, no para un programa. Aquí lo hacemos todo desde el programa, con tres piezas de Linux:
+
+- **Device tree overlay** (`.dtbo`): le dice al kernel qué hay en el PL y con qué bitstream
+  programarlo. Lo carga el **FPGA Manager** (`fpgautil` o `xmutil`) junto con el bitstream.
+- **UIO** (*Userspace I/O*): por cada nodo `generic-uio` del overlay aparece un `/dev/uioN`. Con
+  `mmap()` se ven los **registros**; con `read()` se **espera la interrupción** y con `write()` de
+  un 1 se vuelve a habilitar.
+- **XRT** (con el driver `zocl`): da memoria **físicamente contigua** (de la CMA), mapeada **sin
+  caché** (lo que escribe el DMA se ve sin más), y su **dirección física**, que es la que va en
+  los descriptores. El programa usa la dirección **virtual** para leer y escribir, y la **física**
+  para el DMA.
 
 ## 10.1 Arquitectura
 
@@ -45,11 +159,7 @@ Todo lo necesario está en [`Kria/kr260_mcdma8/`](../Kria/kr260_mcdma8):
         └──── ps8_0_axi_periph (M_AXI_HPM0_LPD, el del diseño base) ──── también: MCDMA S_AXI_LITE
 ```
 
-- **Rampa** (`axis_ramp.vhd`, la misma de [05_rampas_pl.md](05_rampas_pl.md)): cada `periodo`
-  ciclos sale una muestra; `TDATA` = canal `[31:28]` & muestra `[27:0]` (continua entre paquetes),
-  paquetes de 512 palabras, `TUSER` = nº de paquete, `TDEST` = canal − 1, `TID` = canal. Si la
-  salida está llena la muestra se pierde y cuenta `overflow` (8 bits, satura). Ya admite 8 canales:
-  su `enable` es el bit `CHANNEL − 1` de `ctrl`.
+- **Rampa** (`axis_ramp.vhd`, §10.0): 8 instancias, `CHANNEL` = 1..8, todas con el mismo `ctrl`.
 - **FIFO en modo paquete** (2048): el switch solo ve un paquete cuando está completo; sin esto una
   rampa lenta retendría el switch hasta su `TLAST` y las demás se desbordarían.
 - **Switch 8:1**: enruta por `TDEST` (0..7) y **re-arbitra solo en `TLAST`**. Por defecto arbitra
@@ -73,37 +183,115 @@ Todo lo necesario está en [`Kria/kr260_mcdma8/`](../Kria/kr260_mcdma8):
 | `s2mm_ch1_introut` .. `s2mm_ch8_introut` | 0 .. 7 | **136 .. 143** | **104 .. 111** | `s2mm_ch1` .. `s2mm_ch8` |
 
 **Caudal.** Cada rampa da 400/P MB/s; las 8, **3200/P MB/s**. El stream del S2MM (32 bits a
-100 MHz) admite **400 MB/s** como máximo, y en la Zynq-7000 medimos ~354 MB/s sostenidos con 4
-canales. Por eso el periodo por defecto es **P = 16** (200 MB/s en total). Con P = 8 (400 MB/s)
+100 MHz) admite **400 MB/s** como máximo; en la práctica algo menos (en una Zynq-7000, con este mismo
+diseño a 4 canales, se midieron ~354 MB/s sostenidos). Por eso el periodo por defecto es **P = 16** (200 MB/s en total). Con P = 8 (400 MB/s)
 habrá pérdidas seguro.
 
 ---
 
-## 10.2 Hardware en Vivado 2022.2
+## 10.2 Hardware en Vivado 2022.2, con Hog
 
-### Paso 1 — Proyecto con el diseño base
+### Qué es Hog y por qué lo usamos
 
-Como siempre con la Kria:
+Un proyecto de Vivado (`.xpr` y sus carpetas) pesa cientos de MB, cambia en cada build y no se
+lleva bien con git. **Hog** (*HDL on git*, del CERN) es un conjunto de scripts Tcl que **recrea el
+proyecto de Vivado a partir de unos pocos archivos de texto del repo**. En git solo se guarda:
 
-1. Vivado 2022.2 → *Create Project*, board **Kria KR260 Robotics Starter Kit SOM** (`kr260_som`
-   1.1) con la *connection* del carrier `kr260_carrier` (los dos conectores SOM240).
-2. *Add Sources* → **`src/axis_ramp.vhd`** de este repo (VHDL). Tiene que estar antes de crear el
-   BD: el BD la usa como *module reference*.
-3. *Add Constraints* → **`Kria/kr260_mcdma8/base_design/constraints/fan_pinout.xdc`** y
-   **`uf_leds.xdc`** (son las que tocan puertos del diseño base: ventilador y LEDs; las otras
-   `.xdc` del `KRIA_Starter_Guide` nombran puertos que el base no tiene y no hacen falta).
-4. En la consola Tcl: `source <ruta-de-este-repo>/Kria/kr260_mcdma8/base_design/kria_bd.tcl`.
-   Crea `kria_bd` y lo valida.
+| Archivo | Qué dice |
+|---|---|
+| `Top/kr260_mcdma8/hog.conf` | parte (`xck26-sfvc784-2LV-c`), placa (`kr260_som` 1.1), lenguaje VHDL |
+| `Top/kr260_mcdma8/list/xil_defaultlib.src` | fuentes HDL (la rampa y el wrapper del BD, que es el *top*) |
+| `Top/kr260_mcdma8/list/ips.src` | el block design (`BD/kria_bd/kria_bd.bd`) |
+| `Top/kr260_mcdma8/list/constraints.con` | las `.xdc` del diseño base (ventilador y LEDs) |
+| `Top/kr260_mcdma8/post-creation.tcl` | se ejecuta al crear el proyecto: la conexión con el carrier KR260 |
+| `Top/kr260_mcdma8/post-bitstream.tcl` | se ejecuta al terminar el bitstream: copia `.bit` y XSA a `Kria/kr260_mcdma8/out/` |
+| `BD/kria_bd/kria_bd.bd` y `BD/kria_bd/hdl/kria_bd_wrapper.vhd` | el block design y su wrapper (los harás tú en el paso 2) |
 
-### Paso 2 — Añadir las 8 rampas y el MCDMA
+El proyecto de Vivado se crea en **`Projects/kr260_mcdma8/`**, que git ignora: se puede borrar y
+recrear cuando quieras. Además Hog **graba en el bitstream la versión de git** (tag y commit) y
+**comprueba al sintetizar** que el proyecto coincide con las listas. Por eso hay una regla: **haz
+commit antes de construir**; si hay cambios sin commit, la versión sale como `-dirty` (o 0).
 
-Con `kria_bd` abierto, en la consola Tcl:
+Hay dos formas de construir, y las dos dan lo mismo:
 
-```tcl
-source <ruta-de-este-repo>/Kria/kr260_mcdma8/kr260_mcdma8_add.tcl
+- **En la GUI** (pasos 1–3): tú haces el block design y lanzas el bitstream. Es la de esta guía.
+- **Por comandos** (al final de esta sección): una línea recrea el proyecto y lo construye todo,
+  sin abrir la GUI. Sirve una vez que el block design está en git.
+
+### Paso 0 — Requisitos
+
+- **Vivado 2022.2** (y Vitis 2022.2 para `bootgen`, paso 4). Los archivos de placa de la KR260
+  vienen con Vivado; compruébalo en **Git Bash** (cambia `/c/` por `/d/` si instalaste en `D:`):
+
+  ```bash
+  ls /c/Xilinx/Vivado/2022.2/data/xhub/boards/XilinxBoardStore/boards/Xilinx | grep kr260
+  ```
+
+  Debe listar `kr260_carrier` y `kr260_som`.
+- **Git Bash** (Git for Windows). Todos los comandos de esta guía en el PC son de Git Bash.
+- El repo **con sus submódulos** (Hog es un submódulo):
+
+  ```bash
+  git clone --recurse-submodules https://github.com/fabioc9675/PYNQ_MultichannelDma_prj.git
+  cd PYNQ_MultichannelDma_prj
+  git checkout devFabian
+  git submodule update --init
+  ls Hog/Tcl/launch.tcl
+  ```
+
+- `./hog.sh` (en la raíz del repo) lanza Vivado 2022.2 en modo batch con Hog. Busca Vivado en
+  `C:\Xilinx` o `D:\Xilinx`; si está en otro sitio: `XILINX_ROOT=/e/Xilinx ./hog.sh ...`. Solo
+  cambia el `PATH` de su propio proceso: no toca nada de Windows ni de tu instalación.
+
+### Paso 1 — Crear el proyecto con Hog
+
+En **Git Bash**, en la raíz del repo, **con la GUI de Vivado cerrada** (si tienes abierto este
+mismo proyecto, los dos procesos chocan):
+
+```bash
+./hog.sh CREATE kr260_mcdma8
 ```
 
-Hace, en este orden (por si prefieres hacerlo a mano en la GUI, cada línea es un paso):
+Tarda un par de minutos. Al final debe decir:
+
+```
+INFO: [Hog:...] KR260 carrier connection: som240_1_connector xilinx.com:kr260_carrier:som240_1_connector:1.0 som240_2_connector xilinx.com:kr260_carrier:som240_2_connector:1.0
+INFO: [Hog:CreateProject-0] Project kr260_mcdma8 created successfully in Projects/kr260_mcdma8.
+```
+
+Abre la GUI normalmente (menú Inicio → **Vivado 2022.2**) y **File → Open Project →
+`<repo>/Projects/kr260_mcdma8/kr260_mcdma8.xpr`**. En *Sources* ya están `axis_ramp.vhd` y las dos
+`.xdc`; en *Settings → General* la placa es **Kria KR260 Robotics Starter Kit SOM** con su
+*connection* al carrier.
+
+> **Nunca** ejecutes `source Hog/Tcl/launch.tcl` desde la consola Tcl de la GUI: Hog termina con
+> `exit` y cierra Vivado. Hog se usa desde Git Bash con `./hog.sh`.
+
+### Paso 2 — El block design, en la GUI
+
+**a. Crear el BD dentro del repo.** *Flow Navigator → IP INTEGRATOR → Create Block Design*:
+
+- *Design name*: **`kria_bd`**
+- *Directory*: despliega la lista, *Choose Location...* y elige **`<repo>/BD`** (no
+  `<Local to Project>`). **Es lo más importante del paso**: así el `.bd` queda en
+  `BD/kria_bd/kria_bd.bd`, dentro de git; si queda en `Projects/`, se pierde al recrear.
+- *Specify source set*: *Design Sources*. **OK**: se abre un BD vacío.
+
+**b. El diseño base de Kria.** En la consola Tcl (abajo), con **barras normales** `/` en la ruta:
+
+```tcl
+cd C:/<ruta>/PYNQ_MultichannelDma_prj
+source Kria/kr260_mcdma8/base_design/kria_bd.tcl
+```
+
+El script ve que hay un BD vacío llamado `kria_bd` y lo construye dentro (`Constructing design in
+IPI design <kria_bd>`): el PS de Zynq UltraScale+, `clk_wiz_0` (`clk_out1` 100 MHz, `clk_out2`
+200 MHz), `axi_intc_0`, los LEDs y el ventilador por `ps8_0_axi_periph` (HPM0_LPD). Pulsa
+*Regenerate Layout* para verlo ordenado.
+
+**c. Las 8 rampas y el MCDMA.** Esta tabla es lo que hay que añadir, en orden. Hazlo **a mano**
+en la GUI si quieres aprender cada bloque (*Add IP* con el `+`; *Add Module* con clic derecho en el
+lienzo para `axis_ramp`; doble clic para configurar):
 
 | # | Bloque | Configuración |
 |---|---|---|
@@ -122,42 +310,128 @@ Hace, en este orden (por si prefieres hacerlo a mano en la GUI, cada línea es u
 | 13 | switch (tras validar) | **Arbitrate on TLAST = Yes**, luego **max transfers = 0**; *Routing*: **M00 High TDEST = 0x7** |
 | 14 | *Address Editor* | MCDMA `0x8010_0000`, `ramp_gpio` `0x8011_0000`, `ovf_gpio` `0x8012_0000` (64K); los espacios SG y S2MM del MCDMA → HP0 (DDR baja y alta), *Assign All* |
 
-Al final imprime la comprobación del switch, que debe ser:
+O todo de una vez, con el script que hace exactamente esa tabla (en la consola Tcl):
 
-```
-SWITCH: CONFIG.ARB_ON_TLAST = 1
-SWITCH: CONFIG.ARB_ON_MAX_XFERS = 0
-SWITCH: CONFIG.M00_AXIS_HIGHTDEST = 0x00000007
+```tcl
+source Kria/kr260_mcdma8/kr260_mcdma8_add.tcl
 ```
 
-**Si editas el BD después, vuelve a comprobarlo** (en la consola Tcl):
+Con el script, al final imprime la comprobación del switch; a mano, compruébalo tú (consola Tcl):
 
 ```tcl
 foreach p {CONFIG.ARB_ON_TLAST CONFIG.ARB_ON_MAX_XFERS CONFIG.M00_AXIS_HIGHTDEST} { puts "$p = [get_property $p [get_bd_cells axis_switch_0]]" }
 ```
 
-Al re-customizar el switch, Vivado lo devuelve a sus valores de fábrica (arbitrar por palabra,
-`TDEST` solo 0): nos pasó en la Zynq-7000 y costó un experimento entero.
+Debe dar:
 
-### Paso 3 — Wrapper, bitstream y XSA
+```
+CONFIG.ARB_ON_TLAST = 1
+CONFIG.ARB_ON_MAX_XFERS = 0
+CONFIG.M00_AXIS_HIGHTDEST = 0x00000007
+```
 
-1. *Validate Design* (F6): sin errores.
-2. *Create HDL Wrapper → Let Vivado manage*, como top.
-3. *Generate Bitstream*.
-4. *File → Export → Export Hardware* → **Include bitstream** → `kria_bd_wrapper.xsa`.
+**Vuelve a comprobarlo cada vez que edites el BD.** Si re-customizas el switch, Vivado lo devuelve a
+sus valores de fábrica: arbitra **palabra a palabra** (el caudal cae a la mitad) y `M00` solo
+acepta **`TDEST` 0** (los paquetes de los canales 2..8 se descartan). No da ningún error: solo se
+ve en la placa.
 
-**Atajo: todo en batch.** Los pasos 1–3 completos, sin la GUI (unos 15–20 min), en Git Bash con
-Vivado 2022.2 en el PATH (o desde la consola Tcl de Vivado con `cd` a esa carpeta):
+**d. Validar.** *Validate Design* (F6, o el botón del check): **sin errores**. Los *critical
+warnings* de direcciones no asignadas se arreglan con *Address Editor → Assign All*.
+
+**e. El wrapper.** En *Sources*, clic derecho en `kria_bd` → *Create HDL Wrapper* → **Let Vivado
+manage wrapper and auto-update**. Se crea `BD/kria_bd/hdl/kria_bd_wrapper.vhd` y queda como *top*
+(en negrita). *File → Save Block Design* (Ctrl+S).
+
+### Paso 3 — Registrar el BD en Hog, commit y bitstream
+
+**a. Las listas de Hog.** El BD y el wrapper ya existen; ahora Hog tiene que saberlo. Edita los dos
+archivos (con cualquier editor; guárdalos con finales de línea **LF**) y quita el `# ` del principio
+de las líneas del BD:
+
+`Top/kr260_mcdma8/list/ips.src`:
+
+```
+# Block design of the KR260 project. After creating it (docs/10_kria_kr260.md, step 3), remove the leading '# '.
+BD/kria_bd/kria_bd.bd
+```
+
+`Top/kr260_mcdma8/list/xil_defaultlib.src`:
+
+```
+# Sources of the KR260 project. After creating the block design and its wrapper (docs/10_kria_kr260.md, step 3),
+# remove the leading '# ' from the wrapper line.
+BD/kria_bd/hdl/kria_bd_wrapper.vhd top=kria_bd_wrapper 93
+src/axis_ramp.vhd 93
+```
+
+(`top=kria_bd_wrapper` le dice a Hog cuál es el *top*; `93` es la versión de VHDL.)
+
+**b. Commit.** En Git Bash:
+
+```bash
+git status --short
+```
+
+Debe mostrar **solo** estas tres líneas (el `.gitignore` del repo ignora el resto de lo que Vivado
+genera en `BD/kria_bd/`: `ip/`, `synth/`, `sim/`...):
+
+```
+?? BD/kria_bd/
+ M Top/kr260_mcdma8/list/ips.src
+ M Top/kr260_mcdma8/list/xil_defaultlib.src
+```
+
+y `git status --short -uall BD` debe listar solo `kria_bd.bd` y `hdl/kria_bd_wrapper.vhd`. Entonces:
+
+```bash
+git add BD/kria_bd Top/kr260_mcdma8/list
+git commit -m "Add the KR260 block design: base design plus 8 ramps into the MCDMA"
+```
+
+**c. Bitstream.** En la GUI: *Flow Navigator → Generate Bitstream* (acepta lanzar síntesis e
+implementación). Tarda 15–25 min. Hog interviene sin que hagas nada:
+
+- antes de sintetizar comprueba que el proyecto coincide con las listas y escribe la versión de
+  git en el diseño (en la consola: `INFO: [Hog:...]`);
+- al terminar el bitstream deja todo en **`bin/kr260_mcdma8-<versión>/`** (`.bit`, `.xsa`,
+  reportes) y nuestro `post-bitstream.tcl` copia a **`Kria/kr260_mcdma8/out/`**:
+  `kr260_mcdma8.bit`, `kria_bd_wrapper.xsa` y `version.txt` (la versión de git).
+
+La versión es la de `git describe` (por ejemplo `v0.0.3`, o `v0.0.3-5-gabc1234` si hay commits
+después del tag). Si termina en **`-dirty`**, construiste con cambios sin commit: repite el paso b.
+Si Vivado regenera el wrapper después del commit (solo cambian las líneas `--Date`/`--Host`), haz
+commit también de eso, o el siguiente build saldrá `-dirty`.
+
+**d. Timing.** *Open Implemented Design → Report Timing Summary*: **WNS positivo** (en mi build,
++1.07 ns). Si es negativo, no sigas: algo quedó a un reloj distinto del de la tabla.
+
+### Construir por comandos (sin GUI)
+
+Una vez que el BD está en git (paso 3b), todo el proyecto se puede recrear y construir con una
+línea en Git Bash, **con la GUI cerrada** (`-recreate` borra `Projects/kr260_mcdma8` y lo vuelve a
+crear desde las listas):
+
+```bash
+./hog.sh WORKFLOW -recreate kr260_mcdma8
+```
+
+Deja lo mismo que la GUI: `bin/kr260_mcdma8-<versión>/` y `Kria/kr260_mcdma8/out/`. Es la forma de
+comprobar que lo que está en git basta para reproducir el diseño.
+
+**Sin Hog** también se puede (por ejemplo, para probar algo rápido sin tocar `BD/`):
+`Kria/kr260_mcdma8/build.tcl` crea su propio proyecto en `Kria/kr260_mcdma8/proj/` con el diseño
+base y el añadido, y deja `.bit`, XSA y reportes en `out/` (unos 20 min):
 
 ```bash
 cd Kria/kr260_mcdma8
-vivado -mode batch -source build.tcl
+PATH=/c/Xilinx/Vivado/2022.2/bin:$PATH vivado.bat -mode batch -source build.tcl
 ```
 
-Deja el proyecto en `proj/` y en `out/` el `kr260_mcdma8.bit`, el XSA y los reportes de timing y
-utilización (`proj/` y `out/` no se suben al repo).
+Ese proyecto no lleva versión de git ni comprobaciones de Hog.
 
-Resultado del build hecho por mí con `build.tcl` (Vivado 2022.2 en batch, en el PC, sin GUI):
+### Resultado de referencia
+
+Lo que salió en mi build (Vivado 2022.2, en el PC, sin KR260):
 
 | | |
 |---|---|
@@ -168,20 +442,18 @@ Resultado del build hecho por mí con `build.tcl` (Vivado 2022.2 en batch, en el
 | PS en el XSA | HP0 (`SAXIGP2`) 128 bits, HPM0/1_FPD 128 (no usados), HPM0_LPD 32, `IRQ1` activado, `pl_clk0` 99,999 MHz |
 | `bootgen -arch zynqmp` | `.bit` 3 693 069 B → `.bit.bin` 3 692 936 B |
 
-
----
-
 ## 10.3 Los archivos para la placa (en el PC)
 
 ### Paso 4 — El bitstream para el FPGA Manager: `.bit.bin`
 
 El `.bit` de Vivado lleva una cabecera de texto; el FPGA Manager de Linux quiere solo los datos.
-Lo convierte `bootgen` (de Vitis), con `-arch zynqmp`. En **Git Bash**, en una carpeta de trabajo
-(por ejemplo `Kria/kr260_mcdma8/out/`), con el `.bit` de `<proyecto>.runs/impl_1/` (con
-`build.tcl` ya está en `out/kr260_mcdma8.bit` y la primera línea sobra):
+Lo convierte `bootgen` (de Vitis), con `-arch zynqmp`. El `.bit` ya está en
+**`Kria/kr260_mcdma8/out/kr260_mcdma8.bit`** (lo dejó ahí Hog en el paso 3, o `build.tcl`). En
+**Git Bash**:
 
 ```bash
-cp <proyecto>.runs/impl_1/kria_bd_wrapper.bit kr260_mcdma8.bit
+cd Kria/kr260_mcdma8/out
+cat version.txt                 # la versión de git del bitstream (solo con Hog)
 cat > kr260_mcdma8.bif <<'EOF'
 all:
 {
@@ -216,8 +488,8 @@ de la placa por sus **etiquetas**:
 - Bajo `amba` en ZynqMP las direcciones tienen **2 celdas** (`#address-cells = <2>`), por eso
   `reg = <0x0 0x80100000 0x0 0x10000>`.
 - **No redefinas `#address-cells`/`#size-cells` en `&fpga_full`**: un overlay no puede cambiar
-  esas propiedades de un nodo existente y el kernel rechaza el overlay entero (lo aprendimos en la
-  Z1, [09_petalinux.md](09_petalinux.md)).
+  esas propiedades de un nodo existente y el kernel rechaza el overlay entero (`OF: overlay:
+  ERROR: changing value of #address-cells is not allowed`).
 - `afi0`: los valores son los que genera PetaLinux para un diseño con todo a 128 bits salvo
   HPM0_LPD a 32. Si importas este XSA en un proyecto PetaLinux, compáralo con el `afi0` del
   `pl.dtsi` que genera (`components/plnx_workspace/device-tree/device-tree/pl.dtsi`).
@@ -300,7 +572,7 @@ sudo xmutil unloadapp
 sudo xmutil loadapp kr260_mcdma8
 ```
 
-**Opción B — `fpgautil`** (como en la Z1), si no usas `dfx-mgr`:
+**Opción B — `fpgautil`**, si no usas `dfx-mgr`:
 
 ```bash
 sudo xmutil unloadapp
@@ -377,7 +649,7 @@ sudo ./ramp_test
 Rampa 1 a P = 100 (1 µs por muestra), 8 paquetes de 2 KB en 8 descriptores del canal 1, por
 polling. Revisa **todas** las muestras.
 
-Salida esperada (predicción; en la Z1 y la Z2 salió así):
+Salida esperada (predicción: es la que dio este mismo programa, con 4 canales, en placas Zynq-7000):
 
 ```
 === KR260 stage 1: PL ramp -> S2MM ch1, C in Linux user space ===
@@ -435,8 +707,8 @@ grep s2mm /proc/interrupts
 Predicción: **8 × 2000/2000**, bad 0, TUSER jumps 0, gaps 0, `last sample 1023999`, overflow 0,
 dropped 0, PASS. Rampas solas **163 840 µs**; todas terminan unas decenas de µs después. **250
 interrupciones por canal** (`/proc/interrupts` +250 en cada una), hasta 9–10 paquetes por
-interrupción. 200 MB/s. CPU: en la Z1 (Cortex-A9 a 650 MHz) con 4 canales y el mismo coalescing
-fue 27,5 %; aquí hay el doble de canales pero a la mitad de ritmo cada uno, en un Cortex-A53 a
+interrupción. 200 MB/s. CPU: en una Zynq-7000 (Cortex-A9 a 650 MHz) con 4 canales y el mismo
+coalescing fue 27,5 %; aquí hay el doble de canales pero a la mitad de ritmo cada uno, en un Cortex-A53 a
 1,3 GHz: espero **menos del 20 %**, sin mucha confianza. Al final, `CR 0x000801A1` en los 8
 canales y `SR` con `IOC` (bit 5) en 0.
 
@@ -449,8 +721,8 @@ sudo ./stream8 16 40
 ```
 
 - `0`: CPU ~100 %, mismo resultado.
-- `1`: una interrupción por paquete (8000 en 164 ms = una cada ~20 µs). En la Z1 el proceso no
-  llegó a dormirse y fue peor que el polling; aquí, con un procesador más rápido, puede que sí
+- `1`: una interrupción por paquete (8000 en 164 ms = una cada ~20 µs). En una Zynq-7000 el
+  proceso no llegó a dormirse y fue peor que el polling; aquí, con un procesador más rápido, puede que sí
   duerma. Nunca se pierde nada: cada recorrido recoge todo lo completado.
 - `40`: 50 interrupciones por canal, la menor CPU, más latencia.
 
@@ -501,12 +773,17 @@ Leer un FAIL:
 - El block design completo (`kria_bd.tcl` del base + `kr260_mcdma8_add.tcl`): valida, implementa y
   genera bitstream y XSA sin errores; timing cumplido con margen (tabla del paso 3). Lo construí con
   `build.tcl` del repo tal cual, en batch (`DONE`, `out/` con `.bit`, XSA y reportes).
+- El flujo con Hog de §10.2, en una copia aparte del repo: `./hog.sh CREATE kr260_mcdma8` crea el
+  proyecto con la placa y la conexión al carrier; el BD creado en `BD/kria_bd` + `kria_bd.tcl` +
+  `kr260_mcdma8_add.tcl` (por Tcl, igual que en la GUI) da el switch bien configurado, y git solo
+  ve el `.bd` y el wrapper. **No** llegué a construir el bitstream con Hog (ni en la GUI ni con
+  `WORKFLOW`): el resultado de referencia es el de `build.tcl`, que hace el mismo diseño.
 - `bootgen -arch zynqmp -process_bitstream bin` sobre ese bitstream.
 - El código C compila y enlaza **sin warnings** para ARM64 (`aarch64-linux-gnu-gcc` de Vitis
   2022.2, `-O0` y `-O2`, `-Wall -Wextra`) contra cabeceras de XRT mínimas con las mismas
   firmas; no contra el XRT real de la imagen.
-- La lógica de los programas es la de la iteración 3, que pasó en la Z1 con PetaLinux 2022.2
-  (etapas 1–3 y exp. G): mismo re-armado, mismo manejo de UIO. Lo nuevo es: 8 canales, punteros de
+- La lógica de los programas ya pasó en una PYNQ-Z1 (Zynq-7000) con PetaLinux 2022.2, con 4
+  canales: mismo re-armado, mismo manejo de UIO. Lo nuevo es: 8 canales, punteros de
   64 bits (`CURDESC`/`TAILDESC` y los campos MSB del descriptor), registros por UIO (`map0`) en
   lugar de `/dev/mem`, y memoria de XRT en ZynqMP.
 
@@ -515,13 +792,15 @@ Leer un FAIL:
 - El overlay: no está compilado con `dtc` (no hay `dtc` en este PC). Puntos dudosos: los nombres de
   las etiquetas en el árbol de esta imagen (paso 7), los valores de `afi0` y las líneas de reset.
 - `xmutil loadapp` con este `shell.json`, y `uio_bind.sh`.
-- Que `xrtBOAlloc` sin `xclbin` funcione en el XRT de esta imagen (en la Z1, XRT 2.14, sí).
+- Que `xrtBOAlloc` sin `xclbin` funcione en el XRT de esta imagen (en la PYNQ-Z1, con XRT 2.14, sí).
 - Los programas en la placa: las salidas de las etapas 1 y 2 son **predicciones**.
 
 
 ## Checklist
 
-- [ ] Paso 1–3: `kria_bd` + `kr260_mcdma8_add.tcl`, bitstream y XSA sin errores de timing.
+- [ ] Paso 1: `./hog.sh CREATE kr260_mcdma8`, proyecto abierto en la GUI.
+- [ ] Paso 2: `kria_bd` en `BD/`, base + 8 rampas, switch comprobado, validado, wrapper.
+- [ ] Paso 3: listas de Hog, commit, bitstream sin `-dirty`, WNS positivo, `out/` con `.bit` y XSA.
 - [ ] Paso 4–6: `kr260_mcdma8.bit.bin` y `kr260_mcdma8.dtbo`.
 - [ ] Paso 7: reconocimiento (etiquetas, UIO, XRT, `xmutil listapps`).
 - [ ] Paso 9–10: overlay aplicado, 11 dispositivos UIO, 8 interrupciones en `/proc/interrupts`.

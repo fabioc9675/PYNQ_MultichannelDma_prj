@@ -1,0 +1,3 @@
+# Pins of the fan and the LEDs of the Kria base design
+Kria/kr260_mcdma8/base_design/constraints/fan_pinout.xdc
+Kria/kr260_mcdma8/base_design/constraints/uf_leds.xdc

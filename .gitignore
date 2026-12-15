@@ -124,3 +124,9 @@ _info
 ## versioned, so another PC can run Vitis/PYNQ without rebuilding
 !Products/
 !Products/*.xsa
+# KR260: block design created in the GUI inside BD/kria_bd (same rules)
+BD/kria_bd/*
+!BD/kria_bd/hdl/
+BD/kria_bd/hdl/*
+!BD/kria_bd/hdl/kria_bd_wrapper.vhd
+!BD/kria_bd/kria_bd.bd
