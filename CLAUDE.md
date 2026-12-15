@@ -420,6 +420,12 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
       (`Kria_Petalinux_OS`, xilinx-k26-kr, initrd, `cma=900M`, gcc/xrt/zocl/fpgautil): sin rebuild.
       Build en el PC: WNS +1.074, 8831 LUT, 8 URAM; C compilado para aarch64 sin warnings (stubs XRT).
       **Nada probado en la KR260 todavía.**
+  - [x] Paso 4 (reconocimiento) en la KR260 del usuario (`xilinx-kr260-starterkit-20222`, 5.15.36,
+        PetaLinux 2022.2): `UIO_PDRV_GENIRQ=m` cargado, `XILINX_DMA=y`, las 5 etiquetas, gcc/make/dtc/
+        fpgautil/xmutil, CMA 900 MB. Headers de XRT en **`/usr/include/xrt/xrt/xrt_bo.h`** (vale con
+        `-I/usr/include/xrt`), `zocl.ko` en `extra/` (sin cargar: lo trae el overlay), `card0` = DisplayPort,
+        `uio0..3` = `axi-pmon`. `cmdline` dice `root=/dev/ram0` pero `/` es **`/dev/sda2` ext4** (SD por USB):
+        `/home` persiste. Activa `k26-starter-kits`; `kria_mcdma` = app vieja del usuario, inactiva (no estorba).
   - [ ] **Proyecto Hog `Top/kr260_mcdma8`** (el usuario quiere construir él en la GUI, con Hog, y
         conservar el build por comandos; la guía es para su amigo: **autocontenida**, sin depender
         de las otras guías ni de la historia del proyecto). `hog.conf` con PART/BOARD_PART
