@@ -489,7 +489,9 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
       next_done/rearm/ack_irq/dropped), `platform/` (`uio` con `uio_irq_wait_any`, `dmamem_xrt`) y `app/`
       (`ramp_test`, `stream8` con `full`). `sim/sim_platform.c` sustituye a `platform/` en el PC (modelo con
       interrupciones por coalescing). Compilado aarch64 sin warnings; contra el modelo (mingw): todo PASS,
-      fallas detectadas. **No corrido en la KR260.**
+      fallas detectadas. **KR260: PASS** igual que el original (`ramp_test` 4102 µs; `stream8` 250 IRQs/canal,
+      CPU 14,4 %; polling 99,9 %; `10 8 2000 full` wrong 0 / missing 0, una vez ~2,6 ms sin despertar → 51–56
+      paquetes en una IRQ).
 - [x] **Proyecto cerrado:** `devFabian` fusionada en `main` con el tag `v1.0.0`.
 
 Actualiza esta sección al cerrar cada etapa.
