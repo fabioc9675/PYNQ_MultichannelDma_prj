@@ -437,7 +437,10 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         `phys 0x3FA00000`.
   - [x] Etapa 2 prueba 1 (`stream8`, P 16, coalescing 8): **PASS**, 8 × 2000, 200 MB/s, fin 163 876–163 983 µs,
         250 IRQs/canal (kernel +250 exactas, CPU0), **CPU 15,6 %** (predije < 20 %; Z1 con 4 canales 27,5 %),
-        500 despertares / 250 sueños, SR `[23:16]` 6–7 (1–2 paquetes tras parar, en el anillo). Siguiente: pruebas 2 y 3.
+        500 despertares / 250 sueños, SR `[23:16]` 6–7 (1–2 paquetes tras parar, en el anillo).
+  - [x] Prueba 2: coalescing 0/1/40 PASS; CPU 100 / **64,7** (sí duerme: 7976 despertares, 1997 sueños) / **8,7 %**;
+        IRQs 0 / 1999–2000 / 50 por canal. Ajuste ~7 µs/IRQ + 0,7 µs/paquete (Z1: 15 + 1). Con 40 el fin se
+        escalona ~36 µs por canal (un despertar atiende los 8 en orden). Siguiente: prueba 3 (P 12/10/8).
   - [x] Paso 4 (reconocimiento) en la KR260 del usuario (`xilinx-kr260-starterkit-20222`, 5.15.36,
         PetaLinux 2022.2): `UIO_PDRV_GENIRQ=m` cargado, `XILINX_DMA=y`, las 5 etiquetas, gcc/make/dtc/
         fpgautil/xmutil, CMA 900 MB. Headers de XRT en **`/usr/include/xrt/xrt/xrt_bo.h`** (vale con

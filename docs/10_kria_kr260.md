@@ -1282,9 +1282,22 @@ bitstream de Hog `kr260_mcdma8-v0.0.1-87BA9FE`, síntesis global):
   (`[23:16]` = cuenta atrás: 1 o 2 paquetes completados tras el último, en el anillo, sin
   interrupción porque no llegan a 8).
 
+- Etapa 2, prueba 2 (P = 16), las tres **PASS** con 0 pérdidas:
+
+  | coalescing | interrupciones por canal | CPU | despertares / sueños |
+  |---|---|---|---|
+  | 0 (polling) | 0 | **100 %** | 0 / 0 |
+  | 1 | 1999–2000 | **64,7 %** | 7976 / 1997 (a diferencia de la Zynq-7000, sí duerme) |
+  | 8 | 250 | **15,6 %** | 500 / 250 |
+  | 40 | 50 | **8,7 %** | 100 / 50 |
+
+  Ajuste: unos **7 µs por interrupción + 0,7 µs por paquete** (en la Zynq-7000 fueron ~15 + ~1).
+  Con 40, los 8 canales llegan casi a la vez y se atienden en orden en un solo despertar: el fin
+  queda escalonado ~36 µs por canal.
+
 **Aún no probado en la KR260:**
 
-- Las pruebas 2 y 3 de la etapa 2: sus salidas son **predicciones**.
+- La prueba 3 de la etapa 2: su salida es una **predicción**.
 
 **Antes de la placa (lo que se probó en el PC):**
 
@@ -1300,5 +1313,5 @@ bitstream de Hog `kr260_mcdma8-v0.0.1-87BA9FE`, síntesis global):
 - [ ] Pasos 5–8: `kr260_mcdma8.bit.bin`, archivos copiados a la placa y `kr260_mcdma8.dtbo` compilado en ella.
 - [ ] Paso 9–10: overlay aplicado, 11 dispositivos UIO, 8 interrupciones en `/proc/interrupts`.
 - [ ] Etapa 1: `ramp_test` PASS (en mi KR260: 4102 µs).
-- [ ] Etapa 2: `stream8` PASS con P = 16 (en mi KR260: CPU 15,6 % con coalescing 8); CPU con coalescing 0 / 1 / 40.
+- [ ] Etapa 2: `stream8` PASS con P = 16; CPU con coalescing 0 / 1 / 8 / 40 (en mi KR260: 100 / 64,7 / 15,6 / 8,7 %).
 - [ ] Prueba 3: periodo mínimo sin pérdidas en la KR260.
