@@ -368,6 +368,10 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           `fpgautil -R`, recargar). `zocl` ya cargado con `modprobe`. 2.º intento (dtsi bien): `Region
           already has overlay applied`: el 1.º programó el PL en el pre-apply y dejó `region->info`
           puesto al fallar; `-R` no lo limpia (`Could not find overlay #0`) → reiniciar la placa.
+          **3.º (tras reiniciar): overlay aplicado**: `operating`, `firmware-name` en `fpga-full`,
+          `zocl` autocargado (`Initialized zocl ... for axi:zyxclmm_drm`), `/dev/dri/renderD128`.
+          La etiqueta `amba` es el nodo `/axi`. Avisos inofensivos: `/configfs: File exists`,
+          `memory leak will occur if overlay removed`, `IRQ index 0 not found`. Falta el paso 11.
           **Contraseñas** (ssh/sudo): las escribe el usuario, nunca Claude.
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de

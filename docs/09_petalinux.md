@@ -442,10 +442,14 @@ cd ~
 sudo fpgautil -b mcdma_ramp.bit.bin -o mcdma_ramp.dtbo
 cat /sys/class/fpga_manager/fpga0/state
 ls /sys/kernel/config/device-tree/overlays/
-ls /proc/device-tree/amba/ | grep -E "clocking0|zyxclmm"
+ls /proc/device-tree/fpga-full/
+ls /proc/device-tree/axi/ | grep -E "clocking0|zyxclmm"
 ls /dev/dri || sudo modprobe zocl
-ls /dev/dri
+dmesg | tail -10
 ```
+
+(En este árbol la etiqueta `amba` apunta al nodo **`/axi`**: por eso los nodos nuevos aparecen en
+`/proc/device-tree/axi/`, no en `.../amba/`.)
 
 Lo que hace `fpgautil`, por dentro:
 
@@ -457,6 +461,34 @@ Lo que hace `fpgautil`, por dentro:
    enciende FCLK0; `fragment@2` crea el nodo `zocl` y, si el módulo está cargado, aparece
    **`/dev/dri/renderD128`**. Si no aparece, `sudo modprobe zocl` lo carga (`zocl.ko` está en
    `/lib/modules/.../extra`).
+
+Salida en la placa (tras reiniciar por el intento fallido):
+
+```
+mkdir: cannot create directory '/configfs': File exists
+Time taken to load BIN is 89.000000 Milli Seconds
+BIN FILE loaded through FPGA manager successfully
+operating
+#address-cells  compatible     fpga-mgr  phandle
+#size-cells     firmware-name  name      ranges
+by-path  card0  renderD128
+[   50.394426] fpga_manager fpga0: writing mcdma_ramp.bit.bin to Xilinx Zynq FPGA Manager
+[   50.457396] OF: overlay: WARNING: memory leak will occur if overlay removed, property: /fpga-full/firmware-name
+[   50.466373] OF: overlay: WARNING: memory leak will occur if overlay removed, property: /__symbols__/clocking0
+[   50.506688] zocl: loading out-of-tree module taints kernel.
+[   50.528444] [drm] Probing for xlnx,zocl
+[   50.528497] zocl-drm axi:zyxclmm_drm: IRQ index 0 not found
+[   50.536021] [drm] Initialized zocl 0.0.0  for axi:zyxclmm_drm on minor 0
+```
+
+- **Sin `Failed to apply Overlay`**: los tres fragmentos se aplicaron. `firmware-name` está en
+  `fpga-full`, `clocking0` en `__symbols__`, y `zocl` creó `/dev/dri/renderD128`.
+- `mkdir ... /configfs: File exists`: `fpgautil` intenta crear su punto de montaje de configfs cada
+  vez; ya existía. Inofensivo.
+- `memory leak will occur if overlay removed`: aviso conocido de los overlays de FPGA (propiedades
+  añadidas a nodos que ya existían). Inofensivo.
+- `zocl` se cargó **solo** al aparecer su nodo (no hizo falta `modprobe`); `IRQ index 0 not found`
+  es porque el nodo no declara interrupciones, que `zocl` no necesita para repartir memoria.
 
 **Paso 11 — Compilar y correr el programa.** Copia la librería (Git Bash, raíz del repo):
 
