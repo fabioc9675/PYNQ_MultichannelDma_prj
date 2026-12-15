@@ -310,6 +310,16 @@ lienzo para `axis_ramp`; doble clic para configurar):
 | 13 | switch (tras validar) | **Arbitrate on TLAST = Yes**, luego **max transfers = 0**; *Routing*: **M00 High TDEST = 0x7** |
 | 14 | *Address Editor* | MCDMA `0x8010_0000`, `ramp_gpio` `0x8011_0000`, `ovf_gpio` `0x8012_0000` (64K); los espacios SG y S2MM del MCDMA → HP0 (DDR baja y alta), *Assign All* |
 
+**Dos relojes, a propósito.** Lo del diseño base (el `ps8_0_axi_periph`, el `axi_intc_0`, los
+LEDs) va a **200 MHz** (`clk_out2`, con el reset `proc_sys_reset_2`). **Todo lo nuevo va a 100 MHz**
+(`clk_out1`, con **`proc_sys_reset_1`**): el periodo de las rampas se cuenta en ciclos de 100 MHz
+(P = 100 → 1 µs) y los programas en C calculan los tiempos con ese reloj. No hay que sincronizar
+nada a mano: el `ps8_0_axi_periph` es un AXI Interconnect y cruza de reloj en cada puerto (su `ACLK`
+y `S00_ACLK` siguen a 200 MHz; los `M02..M04_ACLK` nuevos, a 100), y el puerto HP0 acepta el reloj
+que le des en `saxihp0_fpd_aclk`. La regla: **cada reloj con su reset** (100 MHz con
+`proc_sys_reset_1/peripheral_aresetn`, 200 MHz con `proc_sys_reset_2`); un bloque a 100 MHz con el
+reset de 200 es un error típico que *Validate* no siempre detecta.
+
 O todo de una vez, con el script que hace exactamente esa tabla (en la consola Tcl):
 
 ```tcl
