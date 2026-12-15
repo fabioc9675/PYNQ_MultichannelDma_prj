@@ -1016,8 +1016,24 @@ dtc -I dtb -O dts kr260_mcdma8.dtbo | grep -A2 "mcdma@\|gpio@"
 
 `-@` genera `__fixups__` para resolver `&fpga_full`, `&amba`, `&zynqmp_clk`, `&zynqmp_reset` y
 `&gic` contra el árbol de la placa al aplicarlo. La última línea descompila el `.dtbo` y debe
-mostrar `mcdma@80010000`, `ovf_gpio@80020000` y `ramp_gpio@80030000` con sus `reg`. Un warning
-`Could not get phandle node` al descompilar es normal (son los huecos que rellena el kernel).
+mostrar `mcdma@80010000`, `ovf_gpio@80020000` y `ramp_gpio@80030000` con sus `reg`.
+
+`dtc` saca muchos *warnings*, todos esperados:
+
+- `reg_format: ... invalid length (16 bytes) (#address-cells == 2, #size-cells == 1)` y
+  `avoid_default_addr_size`: al compilar el overlay `dtc` no conoce el nodo `amba` de la placa y
+  supone 2 celdas de dirección y **1** de tamaño. En ZynqMP `amba` usa **2 y 2**, que es lo que
+  llevan nuestros `reg`; al aplicar el overlay el kernel usa las celdas reales. No se arregla
+  poniendo `#size-cells` en el overlay: el kernel rechaza cambiar esas propiedades de un nodo
+  existente. Compruébalo en la placa (deben salir `00 00 00 02` las dos veces):
+
+  ```bash
+  cat /proc/device-tree/__symbols__/amba; echo
+  hexdump -C /proc/device-tree/axi/#address-cells /proc/device-tree/axi/#size-cells
+  ```
+- `Could not get phandle node`, `Invalid phandle`, `Missing interrupt-parent`: son las referencias a
+  `zynqmp_clk`, `zynqmp_reset` y `gic`, que el kernel rellena al aplicar el overlay (`-@`).
+- `Failed prerequisite ...`: consecuencia de los anteriores.
 
 ### Paso 9 — Cargar el diseño
 
@@ -1076,7 +1092,9 @@ reconstruir nada. Debe listar **11** dispositivos UIO:
 /sys/class/uio/uio10: s2mm_ch8
 ```
 
-(los números pueden variar: el programa los busca por nombre). Y las interrupciones:
+(los números pueden variar: el programa los busca por nombre). Si la imagen ya tenía UIO (por
+ejemplo 4 `axi-pmon` en `Kria_Petalinux_OS`), salen también y los nuestros van detrás: 15 en
+total. Y las interrupciones:
 
 ```bash
 grep s2mm /proc/interrupts
