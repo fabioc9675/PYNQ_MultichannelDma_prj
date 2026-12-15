@@ -289,101 +289,363 @@ IPI design <kria_bd>`): el PS de Zynq UltraScale+, `clk_wiz_0` (`clk_out1` 100 M
 200 MHz), `axi_intc_0`, los LEDs y el ventilador por `ps8_0_axi_periph` (HPM0_LPD). Pulsa
 *Regenerate Layout* para verlo ordenado.
 
-**c. Las 8 rampas y el MCDMA.** Esta tabla es lo que hay que añadir, en orden. Hazlo **a mano**
-en la GUI si quieres aprender cada bloque (*Add IP* con el `+`; *Add Module* con clic derecho en el
-lienzo para `axis_ramp`; doble clic para configurar):
+**c. Las 8 rampas y el MCDMA, bloque por bloque.**
 
-| # | Bloque | Configuración |
+Cómo se hace cada cosa en la GUI:
+
+- **Añadir un IP**: botón **`+`** (*Add IP*) del lienzo, escribe el nombre y doble clic.
+- **Añadir la rampa** (es VHDL, no un IP): clic derecho en el lienzo → **Add Module...** →
+  `axis_ramp`.
+- **Renombrar**: selecciona el bloque y, en **Block Properties** (abajo a la izquierda), cambia
+  **Name**. Usa **exactamente** los nombres de esta guía: los comandos de comprobación, el overlay y
+  los programas los buscan por nombre.
+- **Configurar**: doble clic en el bloque (*Re-customize IP*).
+- **Conectar**: arrastra de un pin a otro. Las **interfaces** (un pin con `+`, como `S_AXIS` o
+  `M_AXI_S2MM`) se conectan de interfaz a interfaz: una sola línea lleva todas sus señales.
+- **No uses *Run Connection Automation* ni *Run Block Automation*** en esta parte: elige el reloj
+  de 200 MHz y crea bloques que no queremos (abajo se explica por qué).
+
+En las tablas, "**100 MHz**" quiere decir `clk_wiz_0/clk_out1` y "**rst 100**" quiere decir
+`proc_sys_reset_1/peripheral_aresetn`. Los dos ya existen en el diseño base.
+
+---
+
+**c.1 — `zynq_ultra_ps_e_0`** (ya existe; solo se cambia)
+
+Doble clic → *PS-PL Configuration*:
+
+| Opción | Valor |
+|---|---|
+| **PS-PL Interfaces → Slave Interface → AXI HP → AXI HP0 FPD** | activado (ancho 128 por defecto) |
+| **General → Interrupts → PL to PS → IRQ1[0-7]** | 1 |
+| General → Interrupts → PL to PS → IRQ0[0-7] | **no lo toques** (ya está en 1: es del `axi_intc_0` del diseño base) |
+
+Aparecen tres pines nuevos. Conecta ahora solo el reloj:
+
+| Pin | Se conecta a |
+|---|---|
+| `saxihp0_fpd_aclk` | 100 MHz |
+| `S_AXI_HP0_FPD` | (c.11, `axi_mem_intercon/M00_AXI`) |
+| `pl_ps_irq1[7:0]` | (c.10, `concat_mcdma_irq/dout`) |
+
+---
+
+**c.2 — `axi_mcdma_0`** (IP **AXI MCDMA**)
+
+| Opción en la GUI | Valor | (parámetro) |
 |---|---|---|
-| 1 | `zynq_ultra_ps_e_0` | Doble clic → *PS-PL Configuration*: en **PS-PL Interfaces → Slave Interface → AXI HP → AXI HP0 FPD** = 1 (128 bits, por defecto); en **General → Interrupts → PL to PS → IRQ1[0-7]** = 1 (**IRQ0[0-7]** ya está activado: es del `axi_intc_0` del diseño base, déjalo). Aparecen los pines `S_AXI_HP0_FPD`, `saxihp0_fpd_aclk` y `pl_ps_irq1[7:0]`. `saxihp0_fpd_aclk` ← `clk_wiz_0/clk_out1` |
-| 2 | **AXI MCDMA** `axi_mcdma_0` | MM2S **desactivado**; S2MM con **8 canales**; *Width of Buffer Length Register* **23**; **Address Width 64**; interrupciones por canal (por defecto) |
-| 3 | **AXI GPIO** `ramp_gpio` | ch1 *All Outputs* 32 bits, valor por defecto 0 (rampas paradas); *Dual*; ch2 *All Inputs* 32 bits |
-| 4 | **AXI GPIO** `ovf_gpio` | *All Inputs* 32 bits |
-| 5 | 2 × **Concat** `concat_ovf_lo/hi` | 4 entradas de 8 bits: `overflow` de rampas 1..4 → `ramp_gpio/gpio2_io_i`; 5..8 → `ovf_gpio/gpio_io_i` |
-| 6 | 8 × **`axis_ramp`** (Add Module) | `axis_ramp_0..7` con **CHANNEL = 1..8**; `ctrl` ← `ramp_gpio/gpio_io_o` |
-| 7 | 8 × **AXI4-Stream Data FIFO** | **FIFO depth 2048**, **packet mode Yes**; `axis_ramp_N.m_axis → axis_data_fifo_N.S_AXIS` |
-| 8 | **AXI4-Stream Switch** `axis_switch_0` | **8 esclavos, 1 maestro**; `S0N_AXIS ← FIFO N`; `M00_AXIS → axi_mcdma_0/S_AXIS_S2MM`. Se configura en el paso 12 |
-| 9 | `ps8_0_axi_periph` (del base) | `NUM_MI` 2 → **5**: `M02` → MCDMA `S_AXI_LITE`, `M03` → `ramp_gpio`, `M04` → `ovf_gpio`; `M02..M04_ACLK` ← `clk_out1`, `ARESETN` ← `proc_sys_reset_1/peripheral_aresetn` |
-| 10 | **AXI Interconnect** `axi_mem_intercon` | 2 esclavos, 1 maestro: `S00` ← `M_AXI_S2MM`, `S01` ← `M_AXI_SG`, `M00` → `S_AXI_HP0_FPD` |
-| 11 | relojes y resets | todo lo nuevo a **`clk_wiz_0/clk_out1`** (100 MHz) y **`proc_sys_reset_1/peripheral_aresetn`** (en el base ese reset ya existe y estaba libre) |
-| 12 | **Concat** `concat_mcdma_irq` | 8 entradas: `s2mm_ch1..8_introut` → **`pl_ps_irq1`** |
-| 13 | switch (tras validar) | **Arbitrate on TLAST = Yes**, luego **max transfers = 0**; *Routing*: **M00 High TDEST = 0x7** |
-| 14 | *Address Editor* | MCDMA `0x8010_0000`, `ramp_gpio` `0x8011_0000`, `ovf_gpio` `0x8012_0000` (64K); los espacios SG y S2MM del MCDMA → HP0 (DDR baja y alta), *Assign All* |
+| Habilitar el canal de lectura (MM2S, *Read Channel*) | **desactivado** | `c_include_mm2s` = 0 |
+| Canal de escritura (S2MM, *Write Channel*), número de canales | **8** | `c_num_s2mm_channels` = 8 |
+| *Width of Buffer Length Register* | **23** | `c_sg_length_width` = 23 |
+| *Address Width* | **64** | `c_addr_width` = 64 |
+| lo demás | por defecto | |
 
-**Dos relojes, a propósito.** Lo del diseño base (el `ps8_0_axi_periph`, el `axi_intc_0`, los
-LEDs) va a **200 MHz** (`clk_out2`, con el reset `proc_sys_reset_2`). **Todo lo nuevo va a 100 MHz**
-(`clk_out1`, con **`proc_sys_reset_1`**): el periodo de las rampas se cuenta en ciclos de 100 MHz
-(P = 100 → 1 µs) y los programas en C calculan los tiempos con ese reloj. No hay que sincronizar
-nada a mano: el `ps8_0_axi_periph` es un AXI Interconnect y cruza de reloj en cada puerto (su `ACLK`
-y `S00_ACLK` siguen a 200 MHz; los `M02..M04_ACLK` nuevos, a 100), y el puerto HP0 acepta el reloj
-que le des en `saxihp0_fpd_aclk`. La regla: **cada reloj con su reset** (100 MHz con
-`proc_sys_reset_1/peripheral_aresetn`, 200 MHz con `proc_sys_reset_2`); un bloque a 100 MHz con el
-reset de 200 es un error típico que *Validate* no siempre detecta.
+| Pin | Se conecta a |
+|---|---|
+| `s_axi_lite_aclk` | 100 MHz |
+| `s_axi_aclk` | 100 MHz |
+| `axi_resetn` | rst 100 |
+| `S_AXI_LITE` | (c.9, `ps8_0_axi_periph/M02_AXI`) |
+| `S_AXIS_S2MM` | (c.8, `axis_switch_0/M00_AXIS`) |
+| `M_AXI_S2MM` | (c.11, `axi_mem_intercon/S00_AXI`) |
+| `M_AXI_SG` | (c.11, `axi_mem_intercon/S01_AXI`) |
+| `s2mm_ch1_introut` … `s2mm_ch8_introut` | (c.10, `concat_mcdma_irq/In0` … `In7`) |
 
-**Relojes y resets de cada bloque nuevo** (todos a 100 MHz):
+---
 
-| Bloque | Pines de reloj → `clk_wiz_0/clk_out1` | Pines de reset → `proc_sys_reset_1/peripheral_aresetn` |
+**c.3 — `ramp_gpio`** (IP **AXI GPIO**): el control de las rampas y los contadores de pérdidas
+de las rampas 1..4.
+
+Pestaña *Board*: deja **Custom** en los dos canales (no uses una interfaz de la placa).
+Pestaña *IP Configuration*:
+
+| Opción | Valor |
+|---|---|
+| GPIO: **All Outputs** | activado |
+| GPIO: **GPIO Width** | 32 |
+| GPIO: **Default Output Value** | `0x00000000` (rampas paradas al arrancar) |
+| **Enable Dual Channel** | activado |
+| GPIO 2: **All Inputs** | activado |
+| GPIO 2: **GPIO Width** | 32 |
+
+| Pin | Se conecta a |
+|---|---|
+| `s_axi_aclk` | 100 MHz |
+| `s_axi_aresetn` | rst 100 |
+| `S_AXI` | (c.9, `ps8_0_axi_periph/M03_AXI`) |
+| `gpio_io_o[31:0]` (salida del canal 1) | `ctrl` de **las 8 rampas** (c.6): un solo cable a los 8 pines |
+| `gpio2_io_i[31:0]` (entrada del canal 2) | (c.5, `concat_ovf_lo/dout`) |
+
+Para ver los pines `gpio_io_o` y `gpio2_io_i`, despliega con el `+` las interfaces `GPIO` y
+`GPIO2` del bloque.
+
+---
+
+**c.4 — `ovf_gpio`** (IP **AXI GPIO**): los contadores de pérdidas de las rampas 5..8.
+
+Pestaña *Board*: **Custom**. *IP Configuration*: GPIO **All Inputs**, **GPIO Width** 32, un solo
+canal (*Enable Dual Channel* desactivado).
+
+| Pin | Se conecta a |
+|---|---|
+| `s_axi_aclk` | 100 MHz |
+| `s_axi_aresetn` | rst 100 |
+| `S_AXI` | (c.9, `ps8_0_axi_periph/M04_AXI`) |
+| `gpio_io_i[31:0]` (despliega `GPIO`) | (c.5, `concat_ovf_hi/dout`) |
+
+---
+
+**c.5 — `concat_ovf_lo` y `concat_ovf_hi`** (dos IP **Concat**): juntan los contadores de
+`overflow` (8 bits cada uno) en palabras de 32 bits que leen los GPIO.
+
+En los dos: **Number of Ports** = 4, y **In0 Width**, **In1 Width**, **In2 Width**, **In3 Width** =
+8. Así `dout` sale de 32 bits.
+
+En un Concat, **`In0` va a los bits más bajos** de `dout`: `In0` → `[7:0]`, `In1` → `[15:8]`,
+`In2` → `[23:16]`, `In3` → `[31:24]`. El programa en C lee el contador del canal *n* en el byte
+`(n − 1) mod 4`: del `ramp_gpio` (canal 2) para los canales 1..4, del `ovf_gpio` para 5..8. Por eso
+el orden importa:
+
+| Concat | Entrada | ← `overflow` de | Canal | Bits de `dout` | `dout` va a |
+|---|---|---|---|---|---|
+| `concat_ovf_lo` | `In0` | `axis_ramp_0` | 1 | `[7:0]` | `ramp_gpio/gpio2_io_i` |
+| `concat_ovf_lo` | `In1` | `axis_ramp_1` | 2 | `[15:8]` | |
+| `concat_ovf_lo` | `In2` | `axis_ramp_2` | 3 | `[23:16]` | |
+| `concat_ovf_lo` | `In3` | `axis_ramp_3` | 4 | `[31:24]` | |
+| `concat_ovf_hi` | `In0` | `axis_ramp_4` | 5 | `[7:0]` | `ovf_gpio/gpio_io_i` |
+| `concat_ovf_hi` | `In1` | `axis_ramp_5` | 6 | `[15:8]` | |
+| `concat_ovf_hi` | `In2` | `axis_ramp_6` | 7 | `[23:16]` | |
+| `concat_ovf_hi` | `In3` | `axis_ramp_7` | 8 | `[31:24]` | |
+
+---
+
+**c.6 — `axis_ramp_0` … `axis_ramp_7`** (8 × **Add Module** → `axis_ramp`)
+
+Añade una, configúrala y cópiala (Ctrl+C, Ctrl+V) para las demás; luego renombra y cambia
+`CHANNEL` en cada una. Doble clic → **CHANNEL**; **PKT_WORDS** se queda en 512.
+
+| Bloque | CHANNEL | `m_axis` → | `overflow[7:0]` → |
+|---|---|---|---|
+| `axis_ramp_0` | **1** | `axis_data_fifo_0/S_AXIS` | `concat_ovf_lo/In0` |
+| `axis_ramp_1` | **2** | `axis_data_fifo_1/S_AXIS` | `concat_ovf_lo/In1` |
+| `axis_ramp_2` | **3** | `axis_data_fifo_2/S_AXIS` | `concat_ovf_lo/In2` |
+| `axis_ramp_3` | **4** | `axis_data_fifo_3/S_AXIS` | `concat_ovf_lo/In3` |
+| `axis_ramp_4` | **5** | `axis_data_fifo_4/S_AXIS` | `concat_ovf_hi/In0` |
+| `axis_ramp_5` | **6** | `axis_data_fifo_5/S_AXIS` | `concat_ovf_hi/In1` |
+| `axis_ramp_6` | **7** | `axis_data_fifo_6/S_AXIS` | `concat_ovf_hi/In2` |
+| `axis_ramp_7` | **8** | `axis_data_fifo_7/S_AXIS` | `concat_ovf_hi/In3` |
+
+En **todas**: `aclk` ← 100 MHz, `aresetn` ← rst 100, `ctrl[31:0]` ← `ramp_gpio/gpio_io_o`.
+
+`CHANNEL` es lo que pone el número de canal en los datos, `TDEST` = `CHANNEL − 1` (el canal del
+MCDMA) y el bit de *enable* de `ctrl`. Si dos rampas tienen el mismo `CHANNEL`, sus paquetes acaban
+en el mismo canal y el otro no recibe nada.
+
+---
+
+**c.7 — `axis_data_fifo_0` … `axis_data_fifo_7`** (8 × IP **AXI4-Stream Data FIFO**)
+
+| Opción | Valor |
+|---|---|
+| **FIFO depth** | **2048** |
+| **Enable packet mode** | **Yes** (`FIFO_MODE` = 2) |
+| lo demás | por defecto (los anchos de `TDATA`, `TID`, `TDEST`, `TUSER` y `TLAST` se heredan de la rampa al conectarla) |
+
+| FIFO | `S_AXIS` ← | `M_AXIS` → |
 |---|---|---|
-| `axi_mcdma_0` | `s_axi_lite_aclk` (registros) y `s_axi_aclk` (SG y datos) | `axi_resetn` |
-| `ramp_gpio`, `ovf_gpio` | `s_axi_aclk` | `s_axi_aresetn` |
-| `axis_ramp_0..7` | `aclk` | `aresetn` |
-| `axis_data_fifo_0..7` | `s_axis_aclk` | `s_axis_aresetn` |
-| `axis_switch_0` | `aclk` | `aresetn` |
-| `axi_mem_intercon` | **todos**: `ACLK`, `S00_ACLK`, `S01_ACLK`, `M00_ACLK` | **todos**: `ARESETN`, `S00/S01/M00_ARESETN` |
-| `ps8_0_axi_periph` (del base) | solo los nuevos `M02_ACLK`, `M03_ACLK`, `M04_ACLK` | solo `M02/M03/M04_ARESETN` |
-| `zynq_ultra_ps_e_0` | `saxihp0_fpd_aclk` | — |
+| `axis_data_fifo_0` | `axis_ramp_0/m_axis` | `axis_switch_0/S00_AXIS` |
+| `axis_data_fifo_1` | `axis_ramp_1/m_axis` | `axis_switch_0/S01_AXIS` |
+| … | … | … |
+| `axis_data_fifo_7` | `axis_ramp_7/m_axis` | `axis_switch_0/S07_AXIS` |
 
-En `ps8_0_axi_periph`, `ACLK`, `S00_ACLK`, `M00_ACLK` y `M01_ACLK` **siguen a 200 MHz**
-(`clk_out2`, `proc_sys_reset_2`), como en el base.
+En **todas**: `s_axis_aclk` ← 100 MHz, `s_axis_aresetn` ← rst 100.
 
-**Cuidado con *Run Connection Automation*.** Al conectar el `S_AXI_LITE` del MCDMA o de los GPIO al
-`ps8_0_axi_periph`, propone **el reloj de ese interconnect, el de 200 MHz**. Dos formas de evitarlo:
+El **modo paquete** es imprescindible: la FIFO solo entrega un paquete cuando lo tiene completo.
+Sin él, una rampa lenta ocuparía el switch durante todo su paquete y las demás se desbordarían.
 
-1. **Conectar a mano** (recomendado): sube *Number of Master Interfaces* del `ps8_0_axi_periph` a
-   5, arrastra `M02_AXI` → `axi_mcdma_0/S_AXI_LITE`, `M03_AXI` → `ramp_gpio/S_AXI`, `M04_AXI` →
-   `ovf_gpio/S_AXI`, y conecta los relojes y resets de la tabla.
-2. **Con la automatización**, cambiando en su ventana, para cada interfaz marcada, **Clock source
-   for Slave interface** a **`/clk_wiz_0/clk_out1 (100 MHz)`** (deja *Clock source for driving
-   Bridge IP* como esté). Después revisa que **no haya creado** un reset nuevo
-   (`rst_clk_wiz_0_100M` o parecido: bórralo y usa `proc_sys_reset_1`) ni un SmartConnect o
-   interconnect nuevo (todo cuelga del `ps8_0_axi_periph` que ya existe).
+---
 
-**Comprobación** (consola Tcl; lista el reloj y el reset de todos los bloques nuevos):
+**c.8 — `axis_switch_0`** (IP **AXI4-Stream Switch**)
+
+Primero, en *Re-customize*: **Number of slave interfaces** = **8**, **Number of master
+interfaces** = **1**. Conecta:
+
+| Pin | Se conecta a |
+|---|---|
+| `S00_AXIS` … `S07_AXIS` | `axis_data_fifo_0/M_AXIS` … `axis_data_fifo_7/M_AXIS` (en ese orden) |
+| `M00_AXIS` | `axi_mcdma_0/S_AXIS_S2MM` |
+| `aclk` | 100 MHz |
+| `aresetn` | rst 100 |
+
+El resto de su configuración (arbitraje y `TDEST`) se hace **al final**, en c.13, cuando ya está
+conectado: hasta entonces la GUI no ofrece "arbitrar en `TLAST`" porque no sabe que hay `TLAST`.
+
+---
+
+**c.9 — `ps8_0_axi_periph`** (ya existe en el diseño base; es un AXI Interconnect)
+
+Doble clic → **Number of Master Interfaces**: 2 → **5**. `M00` (al `axi_intc_0`) y `M01` (a los
+LEDs) ya están conectados: **no los toques**.
+
+| Pin | Se conecta a |
+|---|---|
+| `M02_AXI` | `axi_mcdma_0/S_AXI_LITE` |
+| `M03_AXI` | `ramp_gpio/S_AXI` |
+| `M04_AXI` | `ovf_gpio/S_AXI` |
+| `M02_ACLK`, `M03_ACLK`, `M04_ACLK` | 100 MHz |
+| `M02_ARESETN`, `M03_ARESETN`, `M04_ARESETN` | rst 100 |
+| `ACLK`, `S00_ACLK`, `M00_ACLK`, `M01_ACLK` y sus `ARESETN` | **los deja como están** (200 MHz, `proc_sys_reset_2`) |
+
+El interconnect cruza solo de 200 a 100 MHz en cada puerto.
+
+---
+
+**c.10 — `concat_mcdma_irq`** (IP **Concat**): las 8 interrupciones del MCDMA en un bus de 8 bits.
+
+**Number of Ports** = **8** (cada entrada de 1 bit, por defecto).
+
+| Entrada | ← | Bit de `pl_ps_irq1` | Interrupción del GIC |
+|---|---|---|---|
+| `In0` | `axi_mcdma_0/s2mm_ch1_introut` | 0 | 136 |
+| `In1` | `axi_mcdma_0/s2mm_ch2_introut` | 1 | 137 |
+| `In2` | `axi_mcdma_0/s2mm_ch3_introut` | 2 | 138 |
+| `In3` | `axi_mcdma_0/s2mm_ch4_introut` | 3 | 139 |
+| `In4` | `axi_mcdma_0/s2mm_ch5_introut` | 4 | 140 |
+| `In5` | `axi_mcdma_0/s2mm_ch6_introut` | 5 | 141 |
+| `In6` | `axi_mcdma_0/s2mm_ch7_introut` | 6 | 142 |
+| `In7` | `axi_mcdma_0/s2mm_ch8_introut` | 7 | 143 |
+
+`dout[7:0]` → `zynq_ultra_ps_e_0/pl_ps_irq1[7:0]`.
+
+El orden importa: el overlay de Linux asigna la interrupción 136 al canal 1, la 137 al 2, etc.
+
+---
+
+**c.11 — `axi_mem_intercon`** (IP **AXI Interconnect**, uno **nuevo**): lleva las escrituras del
+MCDMA a la DDR.
+
+**Number of Slave Interfaces** = **2**, **Number of Master Interfaces** = **1**.
+
+| Pin | Se conecta a |
+|---|---|
+| `S00_AXI` | `axi_mcdma_0/M_AXI_S2MM` (los datos) |
+| `S01_AXI` | `axi_mcdma_0/M_AXI_SG` (los descriptores) |
+| `M00_AXI` | `zynq_ultra_ps_e_0/S_AXI_HP0_FPD` |
+| `ACLK`, `S00_ACLK`, `S01_ACLK`, `M00_ACLK` | 100 MHz (**los cuatro**) |
+| `ARESETN`, `S00_ARESETN`, `S01_ARESETN`, `M00_ARESETN` | rst 100 (**los cuatro**) |
+
+---
+
+**c.12 — Direcciones** (pestaña **Address Editor**, junto a *Diagram*)
+
+En *Network 0* (o bajo `zynq_ultra_ps_e_0 → Data`), pon a mano (**Master Base Address** y
+**Range**):
+
+| Bloque / interfaz | Dirección | Rango |
+|---|---|---|
+| `axi_mcdma_0/S_AXI_LITE` | **`0x8010_0000`** (el editor puede mostrarla como `0x00_8010_0000`) | 64K |
+| `ramp_gpio/S_AXI` | **`0x8011_0000`** | 64K |
+| `ovf_gpio/S_AXI` | **`0x8012_0000`** | 64K |
+
+Las del diseño base (`axi_intc_0` en `0x8000_0000`, `uf_leds`) no se tocan. Luego botón **Assign
+All** (o clic derecho → *Assign All*): asigna lo que falta, que son los espacios del MCDMA
+(`axi_mcdma_0/Data_SG` y `Data_S2MM`) hacia la DDR por HP0 (`HP0_DDR_LOW` y `HP0_DDR_HIGH`).
+**Nada** debe quedar en *Unassigned*.
+
+Estas tres direcciones están escritas en el overlay de Linux (paso 5): si cambias alguna, cámbiala
+también allí.
+
+---
+
+**c.13 — El switch, al final** (ahora que todo está conectado)
+
+1. *Validate Design* (F6) una vez, para que el switch sepa que su entrada lleva `TLAST`.
+2. Doble clic en `axis_switch_0`:
+   - **Arbitrate on TLAST** = **Yes**. Aplica (OK) y vuelve a abrirlo: solo entonces aparece bien
+     la siguiente opción.
+   - **Arbitrate on maximum number of transfers** = **0** (desactivado).
+   - En la parte de *routing/decode*: **M00 High TDEST** = **`0x7`** (*Base TDEST* se queda en
+     `0x0`).
+
+Por qué:
+
+- Por defecto el switch **re-arbitra en cada palabra**: entre palabra y palabra pierde un ciclo, y
+  el caudal cae a la mitad. Con *Arbitrate on TLAST* entrega paquetes enteros.
+- Por defecto `M00` solo acepta **`TDEST` = 0**. Los paquetes de los canales 2..8 llevan
+  `TDEST` 1..7, así que el switch los **descarta en silencio**. Con *High TDEST* = 7 los acepta
+  todos.
+
+Ninguno de los dos da error en Vivado: solo se nota en la placa.
+
+---
+
+**c.14 — Comprobación de todo** (consola Tcl)
+
+Pega esto en la consola Tcl. Imprime la configuración de cada bloque nuevo y a qué está conectado
+cada reloj, reset, `overflow` e interrupción:
 
 ```tcl
-foreach c [get_bd_cells -regexp {axi_mcdma_0|ramp_gpio|ovf_gpio|axis_ramp_.|axis_data_fifo_.|axis_switch_0|axi_mem_intercon}] { foreach p [get_bd_pins -of_objects $c -filter {TYPE == clk || TYPE == rst}] { puts "[get_property NAME $c]/[get_property NAME $p] <- [get_bd_nets -quiet -of_objects $p]" } }
+foreach {c ps} {axi_mcdma_0 {c_include_mm2s c_num_s2mm_channels c_sg_length_width c_addr_width} axis_switch_0 {NUM_SI NUM_MI ARB_ON_TLAST ARB_ON_MAX_XFERS M00_AXIS_HIGHTDEST} axis_data_fifo_0 {FIFO_DEPTH FIFO_MODE} ramp_gpio {C_ALL_OUTPUTS C_GPIO_WIDTH C_IS_DUAL C_ALL_INPUTS_2 C_GPIO2_WIDTH} ovf_gpio {C_ALL_INPUTS C_GPIO_WIDTH} concat_ovf_lo {NUM_PORTS IN0_WIDTH} concat_ovf_hi {NUM_PORTS IN0_WIDTH} concat_mcdma_irq {NUM_PORTS} axi_mem_intercon {NUM_SI NUM_MI} ps8_0_axi_periph {NUM_MI}} { set l {}; foreach p $ps { lappend l "$p=[get_property CONFIG.$p [get_bd_cells $c]]" }; puts "$c: $l" }
+for {set n 0} {$n < 8} {incr n} { puts "axis_ramp_$n: CHANNEL=[get_property CONFIG.CHANNEL [get_bd_cells axis_ramp_$n]] overflow -> [get_bd_pins -quiet -of_objects [get_bd_nets -quiet -of_objects [get_bd_pins axis_ramp_$n/overflow]] -filter {DIR == I}]" }
+for {set n 1} {$n <= 8} {incr n} { puts "s2mm_ch${n}_introut -> [get_bd_pins -quiet -of_objects [get_bd_nets -quiet -of_objects [get_bd_pins axi_mcdma_0/s2mm_ch${n}_introut]] -filter {DIR == I}]" }
+foreach c [get_bd_cells {axi_mcdma_0 ramp_gpio ovf_gpio axis_switch_0 axi_mem_intercon axis_ramp_* axis_data_fifo_*}] { foreach p [get_bd_pins -of_objects $c -filter {(TYPE == clk || TYPE == rst) && DIR == I}] { puts "[get_property NAME $c]/[get_property NAME $p] <- [get_bd_nets -quiet -of_objects $p]" } }
 foreach p {M02_ACLK M03_ACLK M04_ACLK M02_ARESETN M03_ARESETN M04_ARESETN} { puts "ps8_0_axi_periph/$p <- [get_bd_nets -quiet -of_objects [get_bd_pins ps8_0_axi_periph/$p]]" }
 ```
 
-Todos los relojes deben salir en la red **`clk_wiz_0_clk_out1`** y todos los resets en
-**`proc_sys_reset_1_peripheral_aresetn`** (si conectaste a mano, el nombre de la red puede ser otro:
-lo que importa es que sea la misma para todos y que salga de `clk_out1` / `proc_sys_reset_1`).
-Ninguna línea debe quedar vacía después de `<-`.
+Lo que debe salir:
 
-O todo de una vez, con el script que hace exactamente esa tabla (en la consola Tcl):
+```
+axi_mcdma_0: c_include_mm2s=0 c_num_s2mm_channels=8 c_sg_length_width=23 c_addr_width=64
+axis_switch_0: NUM_SI=8 NUM_MI=1 ARB_ON_TLAST=1 ARB_ON_MAX_XFERS=0 M00_AXIS_HIGHTDEST=0x00000007
+axis_data_fifo_0: FIFO_DEPTH=2048 FIFO_MODE=2
+ramp_gpio: C_ALL_OUTPUTS=1 C_GPIO_WIDTH=32 C_IS_DUAL=1 C_ALL_INPUTS_2=1 C_GPIO2_WIDTH=32
+ovf_gpio: C_ALL_INPUTS=1 C_GPIO_WIDTH=32
+concat_ovf_lo: NUM_PORTS=4 IN0_WIDTH=8
+concat_ovf_hi: NUM_PORTS=4 IN0_WIDTH=8
+concat_mcdma_irq: NUM_PORTS=8
+axi_mem_intercon: NUM_SI=2 NUM_MI=1
+ps8_0_axi_periph: NUM_MI=5
+axis_ramp_0: CHANNEL=1 overflow -> /concat_ovf_lo/In0
+...
+axis_ramp_7: CHANNEL=8 overflow -> /concat_ovf_hi/In3
+s2mm_ch1_introut -> /concat_mcdma_irq/In0
+...
+s2mm_ch8_introut -> /concat_mcdma_irq/In7
+axi_mcdma_0/s_axi_lite_aclk <- /clk_wiz_0_clk_out1
+...
+ps8_0_axi_periph/M04_ARESETN <- /proc_sys_reset_1_peripheral_aresetn
+```
+
+Todos los relojes en la **misma red** que `clk_wiz_0/clk_out1` y todos los resets en la misma que
+`proc_sys_reset_1/peripheral_aresetn` (el nombre exacto de la red depende de cómo conectaste: lo que
+importa es que sea **una sola** para los relojes y **una sola** para los resets). Ninguna línea
+vacía después de `->` o `<-`.
+
+**Si editas el BD más adelante, repite la comprobación.** Si re-customizas el switch, Vivado lo
+devuelve a sus valores de fábrica sin avisar.
+
+**Por qué no *Connection Automation*.** Al conectar un `S_AXI_LITE`/`S_AXI` nuevo al
+`ps8_0_axi_periph`, la automatización propone el reloj de **ese interconnect, el de 200 MHz**, y
+a veces crea un reset nuevo (`rst_clk_wiz_0_100M` o parecido) o un SmartConnect. Si la usaste:
+borra lo que haya creado de más, usa `proc_sys_reset_1`, y corrige los relojes con la tabla de cada
+bloque. La comprobación de c.14 lo detecta.
+
+**Dos relojes, a propósito.** Lo del diseño base (el `ps8_0_axi_periph`, el `axi_intc_0`, los
+LEDs) va a **200 MHz** (`clk_out2`, con `proc_sys_reset_2`). **Todo lo nuevo va a 100 MHz**: el
+periodo de las rampas se cuenta en ciclos de 100 MHz (P = 100 → 1 µs) y los programas en C calculan
+los tiempos con ese reloj. No hay que sincronizar nada a mano: el `ps8_0_axi_periph` cruza de reloj
+en cada puerto y el puerto HP0 acepta el reloj que le des en `saxihp0_fpd_aclk`. La regla: **cada
+reloj con su reset**; un bloque a 100 MHz con el reset de 200 es un error típico que *Validate* no
+siempre detecta.
+
+**Atajo: todo c.1–c.13 con un script.** Si prefieres no hacerlo a mano (o para comparar), en la
+consola Tcl, con el BD recién creado en b:
 
 ```tcl
 source Kria/kr260_mcdma8/kr260_mcdma8_add.tcl
 ```
 
-Con el script, al final imprime la comprobación del switch; a mano, compruébalo tú (consola Tcl):
-
-```tcl
-foreach p {CONFIG.ARB_ON_TLAST CONFIG.ARB_ON_MAX_XFERS CONFIG.M00_AXIS_HIGHTDEST} { puts "$p = [get_property $p [get_bd_cells axis_switch_0]]" }
-```
-
-Debe dar:
-
-```
-CONFIG.ARB_ON_TLAST = 1
-CONFIG.ARB_ON_MAX_XFERS = 0
-CONFIG.M00_AXIS_HIGHTDEST = 0x00000007
-```
-
-**Vuelve a comprobarlo cada vez que edites el BD.** Si re-customizas el switch, Vivado lo devuelve a
-sus valores de fábrica: arbitra **palabra a palabra** (el caudal cae a la mitad) y `M00` solo
-acepta **`TDEST` 0** (los paquetes de los canales 2..8 se descartan). No da ningún error: solo se
-ve en la placa.
+Hace exactamente c.1–c.13 y al final imprime `SWITCH: ...` con los tres valores del switch.
 
 **d. Validar.** *Validate Design* (F6, o el botón del check): **sin errores**. Los *critical
 warnings* de direcciones no asignadas se arreglan con *Address Editor → Assign All*.
