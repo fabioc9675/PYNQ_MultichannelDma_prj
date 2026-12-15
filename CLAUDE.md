@@ -349,13 +349,17 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           no dar al MCDMA un `compatible` de `xilinx_dma`. **Sin rebuild.** Siguiente: etapa 1 en
           PetaLinux (`.bit.bin` con bootgen, `.dtbo` propio con GPIO/MCDMA/zocl, `fpgautil`,
           `make` en la placa, `ramp_test`), luego UIO para GIC 61..64.
-    - [ ] Etapa 1 PetaLinux escrita (`docs/09` §9.1): `Linux/petalinux/make_bitbin.sh` (bootgen
-          `-process_bitstream bin` → `Products/petalinux/mcdma_ramp.bit.bin`, 4 045 568 B, igual que
-          el de la imagen), `mcdma_ramp.dtsi` (`&fpga_full` firmware-name, `&amba` fclk0 100 MHz +
-          `xlnx,zocl`; sin nodos MCDMA/GPIO para que `xilinx_dma` no los tome; compilado con el `dtc`
-          1.6.1 de la placa por la UART), `hp_ports.py` (ancho de HP0 lo fija el FSBL del diseño
-          viejo; `--fix`). El `dtc` de Vitis es ELF de Linux: no corre en Windows. Riesgo abierto:
-          `xrtBOAlloc` sin `xclbin` en zocl 2.14 (plan B: `mem=` en `uEnv.txt` + `/dev/mem`).
+    - [ ] Etapa 1 PetaLinux escrita como **tutorial** (`docs/09` §9.1; el usuario pidió aprender a
+          hacerlo, no recibirlo hecho: los archivos los crea él). Pasos: `.bit` del XSA (`unzip -j`),
+          cabecera (115 B), `.bif`, `bootgen.bat -image x.bif -arch zynq -process_bitstream bin -w on`
+          (se llama directo desde Git Bash) → `.bit.bin` 4 045 568 B (111 B menos; sync `AA995566` en
+          el byte 163 del `.bit` = `665599AA` en el 48 del `.bin`); `dtc -I dtb -O dts` del `base.dtbo`
+          de la imagen para aprender la estructura; `mcdma_ramp.dtsi` (`&fpga_full` firmware-name,
+          `&amba` fclk0 = `<&clkc 15>` a 100 MHz + `xlnx,zocl`; sin nodos MCDMA/GPIO por
+          `xilinx_dma`), compilado **en la placa** con `dtc -@` (el `dtc` de Vitis es ELF de Linux);
+          `hp_ports.py` (ancho de HP0 lo fija el FSBL del diseño viejo; `--fix`); `fpgautil -b -o`.
+          Probado por mí: bootgen en el PC y el `.dtsi` con el `dtc` de la placa. Riesgo: `xrtBOAlloc`
+          sin `xclbin` en zocl 2.14 (plan B: `mem=` en `uEnv.txt` + `/dev/mem`).
           **Contraseñas** (ssh/sudo): las escribe el usuario, nunca Claude.
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de

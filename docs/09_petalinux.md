@@ -139,78 +139,315 @@ Qué busco, línea por línea:
 3. `make` en la placa con el código de `Linux/mcdma_user/` y `sudo ./ramp_test`, igual que en PYNQ.
 4. Después: UIO para las 4 interrupciones (GIC 61..64) en lugar del polling.
 
-## 9.1 Etapa 1 en PetaLinux: la rampa, sin reconstruir la imagen
+## 9.1 Etapa 1 en PetaLinux: cargar nuestro diseño sin reconstruir la imagen
 
-Mismo programa que la etapa 1 de [08_linux_c.md](08_linux_c.md) (`ramp_test`) y misma librería,
-**sin cambiar una línea**. Lo único nuevo es cómo se carga el diseño:
+El programa (`ramp_test`) y la librería de [08_linux_c.md](08_linux_c.md) no cambian. Lo nuevo es
+**cómo llega nuestro diseño al PL** en un Linux que no es PYNQ. En PYNQ lo hacía
+`Overlay("mcdma_ramp.bit")`; aquí lo vas a hacer tú, a mano, con las herramientas de Xilinx. Son
+tres piezas:
 
-| | PYNQ | PetaLinux (esta SD) |
-|---|---|---|
-| Bitstream | `Overlay("mcdma_ramp.bit")` (Python) | `fpgautil` con un **`.bit.bin`** (sin cabecera, bytes invertidos) |
-| Device tree del PL | lo genera PYNQ desde el `.hwh` | un **overlay** nuestro, `mcdma_ramp.dtsi`, compilado en la placa con `dtc` |
-| Memoria DMA | XRT (`zocl`, ya cargado por PYNQ) | XRT 2.14: `zocl` se activa con el nodo `xlnx,zocl` del overlay |
+| Pieza | Qué es | Con qué se hace | Dónde |
+|---|---|---|---|
+| `mcdma_ramp.bit.bin` | El bitstream en el formato que pide el FPGA Manager de Linux | `bootgen` (Vitis) | PC |
+| `mcdma_ramp.dtsi` → `.dtbo` | Un *device tree overlay*: le cuenta al kernel qué hay en el PL | un editor + `dtc` | PC + placa |
+| `hp_ports.py` | Comprueba el ancho del puerto HP0 | Python | placa |
 
-### Los archivos (ya están en el repo)
+Las crearás en `Linux/petalinux/` (los fuentes) y `Products/petalinux/` (el `.bit.bin`).
 
-- **`Products/petalinux/mcdma_ramp.bit.bin`**: el bitstream del XSA `962B830`, convertido con
-  `bootgen -process_bitstream bin`. Mide 4 045 568 bytes, igual que el `hardware_wrapper.bit.bin`
-  que trae la imagen. Si cambia el XSA, se regenera con `./Linux/petalinux/make_bitbin.sh` (Git
-  Bash, en el PC).
-- **`Linux/petalinux/mcdma_ramp.dtsi`**: el overlay, con la misma estructura que el `base.dtbo` de
-  la imagen:
-  - `&fpga_full`: el nombre del bitstream que carga el FPGA Manager;
-  - `&amba`: **FCLK0 a 100 MHz** (`xlnx,fclk`) y el nodo **`zocl`** (crea `/dev/dri/renderD128`,
-    que es lo que abre `xrtDeviceOpen(0)`).
+### 9.1.1 El bitstream: de `.bit` a `.bit.bin`
 
-  **No lleva nodos para el MCDMA ni el GPIO**: el programa los usa por `/dev/mem`, y así ningún
-  driver del kernel los toma (el kernel trae `xilinx_dma`). Compila sin warnings con el `dtc` 1.6.1
-  de la placa (probado por la UART).
-- **`Linux/petalinux/hp_ports.py`**: lee el ancho de los puertos HP del PS (ver abajo).
+**Por qué no sirve el `.bit` tal cual.** El `.bit` que sale de Vivado empieza con una
+**cabecera** de texto (nombre del diseño, chip, fecha y la longitud de los datos) y después vienen
+los datos de configuración. El FPGA Manager de Linux quiere **solo los datos**, y en Zynq-7000
+además con el **orden de bytes de cada palabra invertido**, que es como los lee el puerto PCAP del
+PS. `bootgen` (la herramienta de Vitis que también arma `BOOT.BIN`) hace esa conversión con la
+opción `-process_bitstream bin`.
 
-**Por qué mirar los puertos HP.** El ancho de HP0 (32 o 64 bits) no está en el bitstream: lo
-programa el FSBL de `BOOT.BIN` con los valores del diseño **con el que se hizo la imagen**, no los
-nuestros. Nuestro S2MM escribe en HP0 a **64 bits**; si el FSBL dejó HP0 en 32 bits, los datos
-saldrían mal. Es el bit 0 de `AFI_RDCHAN_CTRL` / `AFI_WRCHAN_CTRL` (`0xF8008000` / `0xF8008014`):
-1 = 32 bits.
-
-### Paso 1 — Copiar a la placa (PC, Git Bash, raíz del repo)
+**Paso 1 — Sacar el `.bit` del XSA.** El XSA es un `.zip`. En **Git Bash**, en la raíz del repo:
 
 ```bash
-scp Products/petalinux/mcdma_ramp.bit.bin Linux/petalinux/mcdma_ramp.dtsi Linux/petalinux/hp_ports.py petalinux@192.168.1.16:~/
+mkdir -p Products/petalinux
+cd Products/petalinux
+unzip -o -j ../mcdma_ramp_bd_wrapper.xsa '*.bit'
+mv mcdma_ramp-*.bit mcdma_ramp.bit
+ls -l
 ```
+
+(`-j` descarta las carpetas del zip; el `.bit` se llama como el build, `mcdma_ramp-v0.0.0-962B830-dirty.bit`,
+y lo renombramos.)
+
+**Paso 2 — Mirar la cabecera**, para ver qué es lo que `bootgen` va a quitar:
+
+```bash
+head -c 120 mcdma_ramp.bit | strings -n 3
+```
+
+Verás `mcdma_ramp_bd_wrapper;UserID=...;Version=2022.2`, `7z020clg400` y la fecha del build.
+
+**Paso 3 — El archivo `.bif`.** `bootgen` no recibe los archivos por línea de comandos: lee una
+**lista de entrada** (*Boot Image Format*). Para `BOOT.BIN` la lista lleva el FSBL, el bitstream y
+U-Boot; aquí solo el bitstream. Crea con tu editor `Products/petalinux/mcdma_ramp.bif`:
+
+```
+all:
+{
+  mcdma_ramp.bit
+}
+```
+
+`all` es solo un nombre; lo que importa es la lista entre llaves.
+
+**Paso 4 — Correr `bootgen`** (sigues en `Products/petalinux`, en Git Bash):
+
+```bash
+/d/Xilinx/Vitis/2022.2/bin/bootgen.bat -image mcdma_ramp.bif -arch zynq -process_bitstream bin -w on
+ls -l
+```
+
+- `-image`: la lista de entrada.
+- `-arch zynq`: Zynq-7000 (en ZynqMP sería `zynqmp`, con otro orden de bytes).
+- `-process_bitstream bin`: no armes un `BOOT.BIN`; convierte el bitstream de la lista a `.bin`.
+- `-w on`: sobrescribe si ya existe.
+
+Sale `mcdma_ramp.bit.bin` junto al `.bit`. Si tu Vitis está en `C:\Xilinx`, cambia `/d/` por `/c/`.
+
+**Paso 5 — Comprobar qué cambió.** Compara los tamaños y busca la palabra de sincronización
+(`AA995566`, la marca con la que la FPGA reconoce el inicio de la configuración):
+
+```bash
+python -c "
+b=open('mcdma_ramp.bit','rb').read(); n=open('mcdma_ramp.bit.bin','rb').read()
+print(len(b), len(n), len(b)-len(n))
+i=b.find(bytes.fromhex('aa995566')); j=n.find(bytes.fromhex('665599aa'))
+print('bit:', i, b[i:i+8].hex(' ')); print('bin:', j, n[j:j+8].hex(' '))
+"
+```
+
+Debe dar:
+
+```
+4045679 4045568 111
+bit: 163 aa 99 55 66 20 00 00 00
+bin: 48 66 55 99 aa 00 00 00 20
+```
+
+- **111 bytes menos**: la cabecera (115 bytes; el `.bin` queda 4 bytes más largo que los datos por
+  alineación).
+- **La misma marca, invertida**: `aa 99 55 66` → `66 55 99 aa`. En el `.bit` está en el byte 163
+  (115 de cabecera + 48), en el `.bin` en el 48: es la misma posición dentro de los datos.
+- **4 045 568 bytes**, lo mismo que el `hardware_wrapper.bit.bin` que trae la imagen en
+  `/lib/firmware/xilinx/base/`: la misma FPGA, el mismo formato.
+
+### 9.1.2 El device tree overlay
+
+**Qué es el device tree.** En un PC, Linux descubre el hardware preguntando (PCI, USB). En un ARM
+como el Zynq no puede: alguien le **describe** el hardware en un archivo, el *device tree*. Cada
+nodo dice qué es (`compatible`), dónde está (`reg`), qué reloj e interrupciones usa; el kernel
+busca el driver cuyo `compatible` coincida y lo carga. El de tu imagen viene en `image.ub` (lo
+leímos en el reconocimiento).
+
+**Qué es un overlay.** El PL cambia en caliente, así que su parte del device tree también: un
+*overlay* (`.dtbo`) es un trozo que se **añade** al árbol que ya está cargado. Está hecho de
+**fragmentos**; cada uno dice a qué nodo existente se pega (`target`) y qué le añade
+(`__overlay__`). Al aplicarlo, el kernel crea los nodos nuevos y carga sus drivers.
+
+**Paso 6 — Aprender del overlay que ya trae la imagen.** En la placa (por `ssh` o por la UART),
+convierte el `base.dtbo` de tu diseño viejo a texto (`-I dtb -O dts`: de binario a fuente):
+
+```bash
+cd ~
+dtc -I dtb -O dts -o base.dts /lib/firmware/xilinx/base/base.dtbo
+cat base.dts
+```
+
+Vas a ver tres fragmentos y dos secciones especiales:
+
+- **`fragment@0`**, con `firmware-name = "hardware_wrapper.bit.bin"`: pegado a la región
+  **`fpga_full`**. Cuando el kernel ve `firmware-name` en una región FPGA, busca ese archivo en
+  `/lib/firmware` y **programa el PL** con él.
+- **`fragment@1`**, nodo **`clocking0`** con `compatible = "xlnx,fclk"`: pegado a **`amba`**.
+  Enciende el reloj **FCLK0** y lo pone a `assigned-clock-rates` = `0x5f5e100` = 100 000 000 Hz.
+  Hace falta porque nadie más lo configura: el FSBL de `BOOT.BIN` es del diseño viejo.
+  `clocks = <&clkc 15>`: el reloj número 15 del controlador de relojes del PS, que es FCLK0
+  (16, 17 y 18 son FCLK1..3).
+- **`fragment@2`**, pegado a `amba`: los IP del diseño viejo (dos `axi-dma`, `RegisterControl_leds`) y un nodo
+  **`zyxclmm_drm`** con `compatible = "xlnx,zocl"`, el driver de XRT.
+- **`__fixups__`**: el `.dtbo` no sabe dónde están `fpga_full`, `amba` o `clkc` en el árbol de la
+  placa (por eso `target = <0xffffffff>`). Guarda sus **nombres**, y el kernel los resuelve al
+  aplicarlo con la tabla `__symbols__` del árbol base. Puedes ver esa tabla con
+  `ls /proc/device-tree/__symbols__/`.
+
+**Qué cambia en el nuestro.** Nos quedamos con la misma estructura y cambiamos tres cosas:
+
+1. `firmware-name` = **`mcdma_ramp.bit.bin`**.
+2. **Quitamos los nodos de los IP**. Nuestro programa usa el MCDMA y el GPIO por `/dev/mem`, sin
+   driver. Si pusiéramos el MCDMA con su `compatible` (`xlnx,axi-mcdma-1.00.a`), el driver
+   `xilinx_dma` que trae este kernel (`CONFIG_XILINX_DMA=y`) lo tomaría y nos pelearíamos por los
+   registros.
+3. Dejamos `clocking0` (FCLK0 a 100 MHz, el reloj de todo nuestro PL) y **`zocl`**: es lo que crea
+   `/dev/dri/renderD128`, que nuestra `pynq_mem.c` abre con `xrtDeviceOpen(0)` para pedir memoria
+   de la CMA.
+
+**Paso 7 — Escribir el overlay.** En el PC, crea `Linux/petalinux/mcdma_ramp.dtsi`:
+
+```dts
+/dts-v1/;
+/plugin/;
+
+/* Fragment 0: program the PL with this file from /lib/firmware */
+&fpga_full {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	firmware-name = "mcdma_ramp.bit.bin";
+};
+
+/* Fragment 1: FCLK0 (clock 15 of the PS clock controller) at 100 MHz */
+&amba {
+	clocking0: clocking0 {
+		compatible = "xlnx,fclk";
+		#clock-cells = <0>;
+		clocks = <&clkc 15>;
+		clock-output-names = "fabric_clk";
+		assigned-clocks = <&clkc 15>;
+		assigned-clock-rates = <100000000>;
+	};
+};
+
+/* Fragment 2: XRT's zocl, for DMA memory. No MCDMA or GPIO nodes: we use /dev/mem */
+&amba {
+	zyxclmm_drm {
+		compatible = "xlnx,zocl";
+	};
+};
+```
+
+- `/dts-v1/;` es la versión del formato; `/plugin/;` dice que es un overlay, no un árbol completo.
+- **`&fpga_full { ... }`** es la forma corta de escribir un fragmento: "pega esto en el nodo
+  cuya etiqueta es `fpga_full`". `dtc` lo convierte en `fragment@0` con su `target` y su fixup.
+- Las `#address-cells`/`#size-cells` de `fpga_full` copian las del `base.dtbo`.
+- `clocking0:` (antes de las llaves) es una **etiqueta**, para que otros nodos puedan referirse a
+  este reloj; `#clock-cells = <0>` dice que da un solo reloj.
+
+**Paso 8 — Compilar el overlay en la placa.** El `dtc` que trae Vitis es un programa de Linux y no
+corre en Windows; la placa sí tiene `dtc` (1.6.1). Desde el PC, en Git Bash y en la raíz del repo,
+copia los fuentes y el bitstream:
+
+```bash
+scp Products/petalinux/mcdma_ramp.bit.bin Linux/petalinux/mcdma_ramp.dtsi petalinux@192.168.1.16:~/
+```
+
+Y en la placa:
+
+```bash
+cd ~
+dtc -@ -I dts -O dtb -o mcdma_ramp.dtbo mcdma_ramp.dtsi
+dtc -I dtb -O dts mcdma_ramp.dtbo
+```
+
+- `-I dts -O dtb`: de texto a binario (al revés que en el paso 6).
+- **`-@`**: genera `__symbols__` y `__fixups__`. Sin esta opción `&fpga_full` no se puede resolver
+  al aplicarlo.
+- La segunda línea lo vuelve a texto para que lo compares con el `base.dts`: debes ver
+  `fragment@0..2` y en `__fixups__` las entradas `fpga_full`, `amba` y `clkc`. Es la misma forma
+  que el overlay de la imagen.
+
+### 9.1.3 El puerto HP0
+
+El ancho de los puertos HP del PS (32 o 64 bits) **no está en el bitstream**: lo programa el FSBL de
+`BOOT.BIN` con los valores del diseño **con el que se hizo la imagen**. Nuestro MCDMA escribe en HP0
+a **64 bits**. Si el FSBL dejó HP0 en 32 bits, los datos llegarían mal. Lo dice el bit 0 de los
+registros `AFI_RDCHAN_CTRL` (`0xF8008000`) y `AFI_WRCHAN_CTRL` (`0xF8008014`): 1 = 32 bits.
+
+**Paso 9 — Crear `Linux/petalinux/hp_ports.py`** en el PC. Lee esos registros por `/dev/mem`, como
+hace la librería en C con los del MCDMA:
+
+```python
+#!/usr/bin/env python3
+"""Show (and optionally fix) the width of the PS high-performance ports HP0..HP3.
+
+The FSBL of the image programs these registers for ITS design. Our design drives
+HP0 with a 64-bit master; if the FSBL left HP0 in 32-bit mode, the S2MM writes
+would be wrong. Bit 0 of AFI_RDCHAN_CTRL / AFI_WRCHAN_CTRL: 1 = 32-bit, 0 = 64-bit.
+
+  sudo python3 hp_ports.py          read only
+  sudo python3 hp_ports.py --fix    set HP0 to 64-bit (only with the PL idle)
+"""
+import mmap
+import os
+import struct
+import sys
+
+AFI_BASE = 0xF8008000          # AFI0 (HP0); AFI n at + n * 0x1000
+RDCHAN_CTRL, WRCHAN_CTRL = 0x00, 0x14
+
+fd = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
+m = mmap.mmap(fd, 0x4000, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE, offset=AFI_BASE)
+
+
+def rd(off):
+    return struct.unpack("<I", m[off:off + 4])[0]
+
+
+def wr(off, val):
+    m[off:off + 4] = struct.pack("<I", val)
+
+
+for n in range(4):
+    r, w = rd(n * 0x1000 + RDCHAN_CTRL), rd(n * 0x1000 + WRCHAN_CTRL)
+    print(f"HP{n}: RDCHAN_CTRL 0x{r:08X} ({32 if r & 1 else 64}-bit)  "
+          f"WRCHAN_CTRL 0x{w:08X} ({32 if w & 1 else 64}-bit)")
+
+if "--fix" in sys.argv:
+    for off in (RDCHAN_CTRL, WRCHAN_CTRL):
+        wr(off, rd(off) & ~1)
+    print("HP0 set to 64-bit:", hex(rd(RDCHAN_CTRL)), hex(rd(WRCHAN_CTRL)))
+```
+
+Cópialo a la placa (Git Bash, raíz del repo) y córrelo:
+
+```bash
+scp Linux/petalinux/hp_ports.py petalinux@192.168.1.16:~/
+```
+
+```bash
+sudo python3 ~/hp_ports.py
+```
+
+Espero `64-bit` en HP0 (es una predicción: no sé cómo lo usaba tu diseño viejo). Si sale `32-bit`,
+córrelo con `--fix` antes de usar el DMA.
+
+### 9.1.4 Cargar el diseño y correr
+
+**Paso 10 — Cargar.** En la placa:
+
+```bash
+cd ~
+sudo fpgautil -b mcdma_ramp.bit.bin -o mcdma_ramp.dtbo
+cat /sys/class/fpga_manager/fpga0/state
+ls /sys/kernel/config/device-tree/overlays/
+ls /proc/device-tree/amba/ | grep -E "clocking0|zyxclmm"
+ls /dev/dri || sudo modprobe zocl
+ls /dev/dri
+```
+
+Lo que hace `fpgautil`, por dentro:
+
+1. Copia el `.bit.bin` a `/lib/firmware`, donde lo buscará `firmware-name`.
+2. Crea una carpeta en `/sys/kernel/config/device-tree/overlays/` (*configfs*) y escribe ahí el
+   `.dtbo`. Esto le pide al kernel que aplique el overlay.
+3. El kernel aplica los fragmentos en orden: `fragment@0` programa el PL a través del FPGA Manager
+   (`state` pasa de `unknown` a **`operating`**); `fragment@1` crea `clocking0` y el driver `fclk`
+   enciende FCLK0; `fragment@2` crea el nodo `zocl` y, si el módulo está cargado, aparece
+   **`/dev/dri/renderD128`**. Si no aparece, `sudo modprobe zocl` lo carga (`zocl.ko` está en
+   `/lib/modules/.../extra`).
+
+**Paso 11 — Compilar y correr el programa.** Copia la librería (Git Bash, raíz del repo):
 
 ```bash
 scp -r Linux/mcdma_user petalinux@192.168.1.16:~/
 ```
 
-La contraseña la escribes tú. Si cambia la IP de la placa, mírala por la UART con `ip -4 addr`.
-
-### Paso 2 — Cargar el diseño (placa, por `ssh petalinux@192.168.1.16` o por la UART)
-
-```bash
-cd ~
-dtc -@ -I dts -O dtb -o mcdma_ramp.dtbo mcdma_ramp.dtsi
-sudo python3 hp_ports.py
-sudo fpgautil -b mcdma_ramp.bit.bin -o mcdma_ramp.dtbo
-cat /sys/class/fpga_manager/fpga0/state
-ls /dev/dri || sudo modprobe zocl
-ls /dev/dri
-dmesg | tail -15
-```
-
-Qué espero:
-
-- **`hp_ports.py`**: `HP0 ... 64-bit` en las dos columnas. Si sale **32-bit**, corre
-  `sudo python3 hp_ports.py --fix` (con las rampas paradas, que es como quedan al cargar) antes
-  del paso 3. Es una predicción: no sé cómo usaba HP0 el diseño viejo.
-- **`fpgautil`**: `BIN FILE loaded through FPGA manager successfully` y que se aplicó el overlay.
-  Copia el `.bit.bin` a `/lib/firmware`, que es donde lo busca `firmware-name`.
-- **`state`**: `operating` (antes era `unknown`).
-- **`/dev/dri`**: `card0` y `renderD128`. Si `ls` falla la primera vez, el `modprobe zocl` lo
-  resuelve (`zocl.ko` está en `/lib/modules/.../extra`).
-- En `dmesg`, las líneas del FPGA Manager y de `zocl` (`[drm] Initialized zocl ...`).
-
-### Paso 3 — Compilar y correr (placa)
+Y en la placa:
 
 ```bash
 cd ~/mcdma_user
@@ -222,31 +459,28 @@ sudo ./ramp_test
 El `touch` es por la fecha: la placa cree que es 2018, los archivos copiados son de 2026 y `make`
 avisaría de *clock skew*.
 
-Salida esperada: la misma que en PYNQ ([08_linux_c.md](08_linux_c.md), etapa 1), con estas
-diferencias previstas:
+Salida esperada: la de la etapa 1 de [08_linux_c.md](08_linux_c.md) (8/8, `STATUS 0x8C000800`,
+`TUSER 0..7`, `gaps 0`, ~4100 µs, 1 descartado, `CSR Idle`, `SR 0x00010131`, PASS), con la
+memoria DMA en **`phys 0x1F......`**, que es donde está la CMA de esta imagen (16 MB en
+`0x1F000000`).
 
-- **`DMA memory (CMA through XRT): phys 0x1F......`**: la CMA de esta imagen son 16 MB en
-  `0x1F000000`. Los 4 MB del programa caben.
-- **~4100 µs**, `8/8`, `STATUS 0x8C000800`, `TID 1 TDEST 0 TUSER 0..7`, `gaps 0`, 1 descartado,
-  `CSR Idle`, `SR 0x00010131`: es el mismo hardware y el mismo código.
-- En `dmesg` puede salir el aviso de `zocl` `Allocating BO from CMA for invalid or unused memory
-  index[0]`, como en PYNQ: normal.
-
-Si eso pasa, `sudo ./stream_test` (etapa 2, 4 rampas en continuo, ~1 MB de CMA) debería dar lo
-mismo que en PYNQ: 4 × 2000 paquetes, 0 descartados, ~81 930 µs.
+Para quitar el diseño: `sudo fpgautil -R`. Al reiniciar la placa también se pierde y hay que
+repetir el paso 10.
 
 ### Si algo falla
 
 | Síntoma | Causa probable | Qué hacer |
 |---|---|---|
 | `fpgautil`: firmware no encontrado | `firmware-name` distinto del nombre del archivo | Los dos deben ser `mcdma_ramp.bit.bin` |
-| `xrtDeviceOpen(0) failed` | `zocl` no se cargó: no hay `/dev/dri` | `sudo modprobe zocl` y mirar `dmesg` |
-| `xrtBOAlloc(...) failed` | El `zocl` 2.14 no reparte memoria sin un `xclbin` cargado (en PYNQ, `Overlay` carga uno) | Plan B sin rebuild: reservar los últimos MB de la DDR con `mem=` en un `uEnv.txt` de la SD y usar esa zona por `/dev/mem` (una capa `petalinux_mem.c`) |
-| Datos mal (`bad`, `wrong channel`) con status bien | HP0 en 32 bits | `sudo python3 hp_ports.py --fix` |
-| Se cuelga al leer registros | El PL no está programado o FCLK0 parado | Mirar `state` y el `dmesg` del FPGA Manager |
+| `dtc`: `Reference to non-existent node or label "fpga_full"` | Faltó `-@` al compilar | Recompilar con `-@` |
+| `xrtDeviceOpen(0) failed` | No hay `/dev/dri`: `zocl` no se cargó | `sudo modprobe zocl` y mirar `dmesg` |
+| `xrtBOAlloc(...) failed` | El `zocl` 2.14 no reparte memoria sin un `xclbin` (en PYNQ, `Overlay` carga uno) | Plan B sin reconstruir la imagen: reservar los últimos MB de la DDR con `mem=` en un `uEnv.txt` y usarlos por `/dev/mem` |
+| Datos mal con el status bien | HP0 en 32 bits | `sudo python3 hp_ports.py --fix` |
+| Se cuelga al leer registros | PL sin programar o FCLK0 parado | `state` y `dmesg` del FPGA Manager |
 
-Para quitar el diseño: `sudo fpgautil -R`. Al reiniciar la placa también se pierde: hay que
-repetir el paso 2.
+**Qué probé yo antes de escribir esto:** el `bootgen` de los pasos 4–5 en el PC (las cifras de
+arriba son las reales) y el `.dtsi` del paso 7, que compila con el `dtc` de la placa. No cargué
+nada en el PL ni corrí `ramp_test`.
 
 ## Lo que viene después (según lo que salga)
 
