@@ -375,8 +375,10 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           **Paso 11: PASS** (`make` sin warnings, gcc + XRT 2.14 de la imagen; `ramp_test` sin cambios):
           8/8, `0x8C000800`, TUSER 0..7, gaps 0, **4105 µs** (Vitis 4107, PYNQ-C 4106), 1 descartado,
           registros idénticos. `xrtBOAlloc` sin `xclbin` funciona en zocl 2.14: `phys 0x1F100000`
-          (CMA 16 MB en 0x1F000000). Plan B (`mem=`) no hizo falta. Siguiente: `stream_test`
-          (etapa 2, ya compilado) y luego UIO para las IRQ (GIC 61..64).
+          (CMA 16 MB en 0x1F000000). Plan B (`mem=`) no hizo falta.
+    - [x] Etapa 2 PetaLinux: `stream_test` sin cambios, PASS: 4 × 2000, 0 descartados, gaps 0,
+          81 932–81 949 µs (PYNQ-C 81 948, Vitis 82 000), 200 MB/s, SR 0x00010120, anillos en
+          0x1F100000–0x1F1C8000. Siguiente: UIO para las IRQ (GIC 61..64) en lugar del polling.
           **Contraseñas** (ssh/sudo): las escribe el usuario, nunca Claude.
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de

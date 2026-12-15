@@ -548,6 +548,36 @@ PASS
 - La librería pasó de PYNQ a PetaLinux **sin cambios**: lo único que cambió fue cómo se carga el
   diseño (`fpgautil` + overlay en lugar de `Overlay()` de PYNQ).
 
+#### Y la etapa 2: `stream_test`
+
+También sin cambios, con el diseño ya cargado (`sudo ./stream_test`; sin `sudo` falla con
+`open /dev/mem: Permission denied`):
+
+```
+ch1: 128 BDs at 0x1F100000, buffers at 0x1F102000
+...
+ch4: 128 BDs at 0x1F1C6000, buffers at 0x1F1C8000
+period 8 (80 ns per sample), 2000 packets of 2048 bytes per channel: ramps alone 81920 us
+ch1: 2000/2000 packets, done at 81944 us, bad 0, TUSER jumps 0, gaps 0, last sample 1023999, ramp overflow 0
+ch2: 2000/2000 packets, done at 81932 us, bad 0, TUSER jumps 0, gaps 0, last sample 1023999, ramp overflow 0
+ch3: 2000/2000 packets, done at 81949 us, bad 0, TUSER jumps 0, gaps 0, last sample 1023999, ramp overflow 0
+ch4: 2000/2000 packets, done at 81937 us, bad 0, TUSER jumps 0, gaps 0, last sample 1023999, ramp overflow 0
+total: 8000 packets, 16384000 bytes in 81949 us = 200 MB/s, dropped by S2MM 0
+S2MM: CCR 0x00010101  CSR 0x00000000  CHEN 0x0000000F  ERR 0x00000000  dropped (total) 0
+ch1: CR 0x00010101  SR 0x00010120
+...
+PASS
+```
+
+| | Vitis (IRQ) | PYNQ (C, polling) | PetaLinux (C, polling) |
+|---|---|---|---|
+| Fin del último canal | 82 000 µs | 81 948 µs | **81 949 µs** |
+| Descartados / muestras perdidas | 0 / 0 | 0 / 0 | **0 / 0** |
+
+16 MB en continuo sin perder nada, con los mismos 12–29 µs de cola tras las rampas que en PYNQ y el
+mismo `SR 0x00010120` (canal no *idle*, `IOC` marcado). Los anillos de 1 MB caben de sobra en los
+16 MB de CMA.
+
 Para quitar el diseño: `sudo fpgautil -R`. Al reiniciar la placa también se pierde y hay que
 repetir el paso 10.
 
@@ -586,3 +616,4 @@ nada en el PL ni corrí `ramp_test`.
       XRT 2.14 + `zocl.ko`, FPGA Manager con overlays, UIO como módulo. Sin rebuild.
 - [x] Etapa 1 en PetaLinux: `fpgautil` + overlay propio, `ramp_test` sin cambios: PASS, 4105 µs,
       memoria en `0x1F100000`.
+- [x] Etapa 2 en PetaLinux: `stream_test` sin cambios: PASS, 16 MB, 0 descartados, 81 949 µs.
