@@ -1472,6 +1472,49 @@ grep s2mm /proc/interrupts
   `Fetch` 1); en el `SR`, el bit 5 (`IOC`) en 0: la última interrupción la borró el programa.
 - En `/proc/interrupts`, los cuatro contadores **+250**.
 
+### Resultado en la placa (PYNQ-Z1, PetaLinux 2022.2)
+
+`make` sin warnings (gcc de la imagen). PASS a la primera:
+
+```
+s2mm_ch1: /dev/uio0   ...   s2mm_ch4: /dev/uio3
+ch1: 2000/2000 packets, done at 81966 us, 250 interrupts (up to 9 packets each), bad 0, TUSER jumps 0, gaps 0, last sample 1023999, ramp overflow 0
+ch2: 2000/2000 packets, done at 81981 us, 250 interrupts (up to 9 packets each), ...
+ch3: 2000/2000 packets, done at 81996 us, 250 interrupts (up to 9 packets each), ...
+ch4: 2000/2000 packets, done at 82016 us, 250 interrupts (up to 10 packets each), ...
+total: 8000 packets, 16384000 bytes in 82016 us = 200 MB/s, dropped by S2MM 0, error interrupts 0
+CPU: 22592 us of 82016 us (27.5 %), 499 wake-ups from poll(), 250 voluntary context switches
+S2MM: CCR 0x00010101  CSR 0x00000000  CHEN 0x0000000F  ERR 0x00000000  dropped (total) 0
+ch1: CR 0x000801A1  SR 0x00060100      (ch2, ch3 igual; ch4 SR 0x00050100)
+PASS
+```
+
+`/proc/interrupts`: de 0 a **250** en los cuatro, todas en la columna del CPU0.
+
+| | Vitis (IRQ) | PetaLinux, polling (`stream_test`) | **PetaLinux, UIO (`irq_test`)** |
+|---|---|---|---|
+| Fin del último canal | 82 000 µs | 81 949 µs | **82 016 µs** |
+| Interrupciones por canal | 250 | — | **250** |
+| CPU durante la corrida | 20,6 % | ~100 % (un núcleo) | **27,5 %** |
+| Descartados / perdidas | 0 / 0 | 0 / 0 | **0 / 0** |
+
+- **La CPU baja de ~100 % a 27,5 %** (22,6 ms de 82 ms), dentro de la predicción (20–40 %) y cerca
+  del 20,6 % de Vitis sin sistema operativo: cada interrupción cuesta ~90 µs de CPU repartidos entre
+  4 canales (~23 µs por interrupción y canal; Vitis ~17 µs).
+- **250 interrupciones exactas** (2000 / 8): las cuenta el hardware, no el programa; lo confirma
+  `/proc/interrupts`. El GIC las manda todas al CPU0 (la afinidad por defecto).
+- **`up to 9/10 packets`**: mientras el programa atendía una interrupción llegó uno más y lo recogió
+  en el mismo recorrido; la siguiente interrupción trae entonces 7. Ninguno se pierde.
+- **499 wake-ups pero solo 250 veces dormido**: las 4 rampas van sincronizadas, sus interrupciones
+  llegan en ráfaga cada ~328 µs (8 paquetes × 41 µs). El proceso **duerme una vez por ráfaga**; los
+  otros `poll()` vuelven al instante porque otro canal ya está listo (~2 canales por `poll()`).
+- **Fin ~50 µs más tarde** que el polling: el último paquete se ve al despertar, y los canales se
+  atienden uno tras otro (81 966 → 82 016 µs, ~15 µs cada uno).
+- **`CR 0x000801A1`** como se predijo. **`SR 0x00060100`**: `IOC` (bit 5) en 0, la última la borró
+  el programa; `[23:16]` = 6 (5 en ch4) son, probablemente, los paquetes que faltan para la
+  siguiente interrupción: las rampas hicieron 2 paquetes más (3 la ch4, que se paró la última)
+  antes de pararse, y cayeron en BDs libres (0 descartados). Vitis dejaba el mismo 6.
+
 ### Experimento G: cuánto coalescing
 
 Cambia `COALESCE` y vuelve a compilar (`make`):
@@ -1496,5 +1539,6 @@ completos (lo dirá `up to N packets each`). Con 128 BDs hay 5 ms de margen por 
 - [x] Etapa 1 en PetaLinux: `fpgautil` + overlay propio, `ramp_test` sin cambios: PASS, 4105 µs,
       memoria en `0x1F100000`.
 - [x] Etapa 2 en PetaLinux: `stream_test` sin cambios: PASS, 16 MB, 0 descartados, 81 949 µs.
-- [ ] Etapa 3 en PetaLinux: UIO para las IRQ (GIC 61..64), `irq_test` con `poll()`.
+- [x] Etapa 3 en PetaLinux: UIO para las IRQ (GIC 61..64), `irq_test` con `poll()`: PASS, 250 IRQs
+      por canal, CPU 27,5 % (polling ~100 %), 82 016 µs.
 - [ ] Experimento G: `COALESCE` 1 / 8 / 40.

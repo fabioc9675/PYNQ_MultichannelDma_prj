@@ -4,7 +4,7 @@ CPPFLAGS += -I/usr/include/xrt
 LDLIBS += -lxrt_coreutil
 LIB = mcdma_user.c pynq_mem.c
 
-all: ramp_test stream_test
+all: ramp_test stream_test irq_test
 
 ramp_test: ramp_test.c $(LIB) mcdma_user.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ ramp_test.c $(LIB) $(LDLIBS)
@@ -12,7 +12,10 @@ ramp_test: ramp_test.c $(LIB) mcdma_user.h
 stream_test: stream_test.c $(LIB) mcdma_user.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ stream_test.c $(LIB) $(LDLIBS)
 
+irq_test: irq_test.c $(LIB) mcdma_user.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ irq_test.c $(LIB) $(LDLIBS)
+
 clean:
-	rm -f ramp_test stream_test
+	rm -f ramp_test stream_test irq_test
 
 .PHONY: all clean

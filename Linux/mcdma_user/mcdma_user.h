@@ -77,6 +77,13 @@ volatile void *dmamem_alloc(dmamem_t *d, size_t bytes, size_t align, uint32_t *p
 #define MCDMA_CCR_RS (1u << 0)
 #define MCDMA_CCR_RESET (1u << 2)
 #define MCDMA_CR_FETCH (1u << 0)
+#define MCDMA_CR_IOC_IRQ (1u << 5) /* interrupt every COALESCE packets */
+#define MCDMA_CR_DLY_IRQ (1u << 6) /* interrupt when the delay timer expires */
+#define MCDMA_CR_ERR_IRQ (1u << 7) /* interrupt on error */
+#define MCDMA_CR_COALESCE_SHIFT 16 /* [23:16] packets per interrupt, 1..255 */
+#define MCDMA_CR_COALESCE_MASK (0xFFu << 16)
+#define MCDMA_SR_IRQ_MASK 0xE0u /* IOC, DLY, ERR in SR: write 1 to clear */
+#define MCDMA_SR_ERR_IRQ (1u << 7)
 #define MCDMA_CSR_HALTED (1u << 0)
 #define MCDMA_CSR_IDLE (1u << 1)
 

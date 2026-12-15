@@ -379,7 +379,7 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
     - [x] Etapa 2 PetaLinux: `stream_test` sin cambios, PASS: 4 × 2000, 0 descartados, gaps 0,
           81 932–81 949 µs (PYNQ-C 81 948, Vitis 82 000), 200 MB/s, SR 0x00010120, anillos en
           0x1F100000–0x1F1C8000. Siguiente: UIO para las IRQ (GIC 61..64) en lugar del polling.
-    - [ ] Etapa 3 PetaLinux escrita (`docs/09` §9.2, tutorial): fragmento 3 del overlay con
+    - [x] Etapa 3 PetaLinux (`docs/09` §9.2, tutorial): fragmento 3 del overlay con
           `s2mm_ch1..4` `generic-uio`, `interrupts = <0 29..32 4>` (SPI = GIC − 32, nivel alto,
           `&intc`, 3 celdas), sin `reg`; `uio_pdrv_genirq` recargado con `of_id=generic-uio` (no
           persiste; su parámetro no sale en sysfs); `irq_test.c` (copia de `stream_test` + 8 cambios
@@ -391,7 +391,14 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           Probado: compila y enlaza sin warnings con `arm-linux-gnueabihf-gcc` de Vitis; sin modelo
           simulado de UIO. Placa: `.dtsi` compilado y cargado (`fpgautil -R` sin reiniciar): uio0..3 =
           s2mm_ch1..4, `/proc/interrupts` GIC 61..64 Level a 0; al quitar el overlay viejo,
-          `OF: ERROR: memory leak ... refcount ... zyxclmm_drm` (inofensivo). Falta el paso 15.
+          `OF: ERROR: memory leak ... refcount ... zyxclmm_drm` (inofensivo). El `scp` del PC necesita
+          **`-O`** (la imagen no tiene `sftp-server`). La guía tenía marcadores en los cambios 7/8 y el
+          usuario los copió tal cual: **nunca dejar marcadores en el código de la guía**; revisé su
+          archivo antes de la placa (diff + compilación ARM). **Placa: PASS** a la primera, 4 × 2000,
+          0 descartados, **250 IRQs/canal** (`/proc/interrupts` +250, todas en CPU0), hasta 9–10
+          paquetes por IRQ, fin 81 966–82 016 µs, **CPU 27,5 %** (polling ~100 %, Vitis 20,6 %),
+          499 wake-ups pero 250 sueños (ráfagas de los 4 canales), CR 0x000801A1, SR 0x00060100
+          (`[23:16]` = 6, 5 en ch4: 2–3 paquetes tras parar). Falta el exp. G (COALESCE 1/40).
           **Contraseñas** (ssh/sudo): las escribe el usuario, nunca Claude.
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
