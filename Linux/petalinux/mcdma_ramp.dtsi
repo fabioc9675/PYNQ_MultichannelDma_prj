@@ -1,0 +1,35 @@
+/*
+ * Device tree overlay for the ramp design (mcdma_ramp) on PetaLinux 2022.2.
+ * Same structure as the image's own /lib/firmware/xilinx/base/base.dtbo:
+ *   - fpga_full: the bitstream the FPGA manager loads (from /lib/firmware)
+ *   - amba: FCLK0 at 100 MHz and the zocl node (XRT memory, /dev/dri/renderD128)
+ * No nodes for the MCDMA or the GPIO: the program reaches them through /dev/mem,
+ * so no kernel driver (xilinx_dma, gpio-xilinx) takes them.
+ *
+ * Compile on the board:  dtc -@ -I dts -O dtb -o mcdma_ramp.dtbo mcdma_ramp.dtsi
+ */
+/dts-v1/;
+/plugin/;
+
+&fpga_full {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	firmware-name = "mcdma_ramp.bit.bin";
+};
+
+&amba {
+	clocking0: clocking0 {
+		compatible = "xlnx,fclk";
+		#clock-cells = <0>;
+		clocks = <&clkc 15>;
+		clock-output-names = "fabric_clk";
+		assigned-clocks = <&clkc 15>;
+		assigned-clock-rates = <100000000>;
+	};
+};
+
+&amba {
+	zyxclmm_drm {
+		compatible = "xlnx,zocl";
+	};
+};

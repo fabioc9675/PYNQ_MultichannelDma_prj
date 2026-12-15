@@ -139,6 +139,115 @@ Qué busco, línea por línea:
 3. `make` en la placa con el código de `Linux/mcdma_user/` y `sudo ./ramp_test`, igual que en PYNQ.
 4. Después: UIO para las 4 interrupciones (GIC 61..64) en lugar del polling.
 
+## 9.1 Etapa 1 en PetaLinux: la rampa, sin reconstruir la imagen
+
+Mismo programa que la etapa 1 de [08_linux_c.md](08_linux_c.md) (`ramp_test`) y misma librería,
+**sin cambiar una línea**. Lo único nuevo es cómo se carga el diseño:
+
+| | PYNQ | PetaLinux (esta SD) |
+|---|---|---|
+| Bitstream | `Overlay("mcdma_ramp.bit")` (Python) | `fpgautil` con un **`.bit.bin`** (sin cabecera, bytes invertidos) |
+| Device tree del PL | lo genera PYNQ desde el `.hwh` | un **overlay** nuestro, `mcdma_ramp.dtsi`, compilado en la placa con `dtc` |
+| Memoria DMA | XRT (`zocl`, ya cargado por PYNQ) | XRT 2.14: `zocl` se activa con el nodo `xlnx,zocl` del overlay |
+
+### Los archivos (ya están en el repo)
+
+- **`Products/petalinux/mcdma_ramp.bit.bin`**: el bitstream del XSA `962B830`, convertido con
+  `bootgen -process_bitstream bin`. Mide 4 045 568 bytes, igual que el `hardware_wrapper.bit.bin`
+  que trae la imagen. Si cambia el XSA, se regenera con `./Linux/petalinux/make_bitbin.sh` (Git
+  Bash, en el PC).
+- **`Linux/petalinux/mcdma_ramp.dtsi`**: el overlay, con la misma estructura que el `base.dtbo` de
+  la imagen:
+  - `&fpga_full`: el nombre del bitstream que carga el FPGA Manager;
+  - `&amba`: **FCLK0 a 100 MHz** (`xlnx,fclk`) y el nodo **`zocl`** (crea `/dev/dri/renderD128`,
+    que es lo que abre `xrtDeviceOpen(0)`).
+
+  **No lleva nodos para el MCDMA ni el GPIO**: el programa los usa por `/dev/mem`, y así ningún
+  driver del kernel los toma (el kernel trae `xilinx_dma`). Compila sin warnings con el `dtc` 1.6.1
+  de la placa (probado por la UART).
+- **`Linux/petalinux/hp_ports.py`**: lee el ancho de los puertos HP del PS (ver abajo).
+
+**Por qué mirar los puertos HP.** El ancho de HP0 (32 o 64 bits) no está en el bitstream: lo
+programa el FSBL de `BOOT.BIN` con los valores del diseño **con el que se hizo la imagen**, no los
+nuestros. Nuestro S2MM escribe en HP0 a **64 bits**; si el FSBL dejó HP0 en 32 bits, los datos
+saldrían mal. Es el bit 0 de `AFI_RDCHAN_CTRL` / `AFI_WRCHAN_CTRL` (`0xF8008000` / `0xF8008014`):
+1 = 32 bits.
+
+### Paso 1 — Copiar a la placa (PC, Git Bash, raíz del repo)
+
+```bash
+scp Products/petalinux/mcdma_ramp.bit.bin Linux/petalinux/mcdma_ramp.dtsi Linux/petalinux/hp_ports.py petalinux@192.168.1.16:~/
+```
+
+```bash
+scp -r Linux/mcdma_user petalinux@192.168.1.16:~/
+```
+
+La contraseña la escribes tú. Si cambia la IP de la placa, mírala por la UART con `ip -4 addr`.
+
+### Paso 2 — Cargar el diseño (placa, por `ssh petalinux@192.168.1.16` o por la UART)
+
+```bash
+cd ~
+dtc -@ -I dts -O dtb -o mcdma_ramp.dtbo mcdma_ramp.dtsi
+sudo python3 hp_ports.py
+sudo fpgautil -b mcdma_ramp.bit.bin -o mcdma_ramp.dtbo
+cat /sys/class/fpga_manager/fpga0/state
+ls /dev/dri || sudo modprobe zocl
+ls /dev/dri
+dmesg | tail -15
+```
+
+Qué espero:
+
+- **`hp_ports.py`**: `HP0 ... 64-bit` en las dos columnas. Si sale **32-bit**, corre
+  `sudo python3 hp_ports.py --fix` (con las rampas paradas, que es como quedan al cargar) antes
+  del paso 3. Es una predicción: no sé cómo usaba HP0 el diseño viejo.
+- **`fpgautil`**: `BIN FILE loaded through FPGA manager successfully` y que se aplicó el overlay.
+  Copia el `.bit.bin` a `/lib/firmware`, que es donde lo busca `firmware-name`.
+- **`state`**: `operating` (antes era `unknown`).
+- **`/dev/dri`**: `card0` y `renderD128`. Si `ls` falla la primera vez, el `modprobe zocl` lo
+  resuelve (`zocl.ko` está en `/lib/modules/.../extra`).
+- En `dmesg`, las líneas del FPGA Manager y de `zocl` (`[drm] Initialized zocl ...`).
+
+### Paso 3 — Compilar y correr (placa)
+
+```bash
+cd ~/mcdma_user
+touch *
+make
+sudo ./ramp_test
+```
+
+El `touch` es por la fecha: la placa cree que es 2018, los archivos copiados son de 2026 y `make`
+avisaría de *clock skew*.
+
+Salida esperada: la misma que en PYNQ ([08_linux_c.md](08_linux_c.md), etapa 1), con estas
+diferencias previstas:
+
+- **`DMA memory (CMA through XRT): phys 0x1F......`**: la CMA de esta imagen son 16 MB en
+  `0x1F000000`. Los 4 MB del programa caben.
+- **~4100 µs**, `8/8`, `STATUS 0x8C000800`, `TID 1 TDEST 0 TUSER 0..7`, `gaps 0`, 1 descartado,
+  `CSR Idle`, `SR 0x00010131`: es el mismo hardware y el mismo código.
+- En `dmesg` puede salir el aviso de `zocl` `Allocating BO from CMA for invalid or unused memory
+  index[0]`, como en PYNQ: normal.
+
+Si eso pasa, `sudo ./stream_test` (etapa 2, 4 rampas en continuo, ~1 MB de CMA) debería dar lo
+mismo que en PYNQ: 4 × 2000 paquetes, 0 descartados, ~81 930 µs.
+
+### Si algo falla
+
+| Síntoma | Causa probable | Qué hacer |
+|---|---|---|
+| `fpgautil`: firmware no encontrado | `firmware-name` distinto del nombre del archivo | Los dos deben ser `mcdma_ramp.bit.bin` |
+| `xrtDeviceOpen(0) failed` | `zocl` no se cargó: no hay `/dev/dri` | `sudo modprobe zocl` y mirar `dmesg` |
+| `xrtBOAlloc(...) failed` | El `zocl` 2.14 no reparte memoria sin un `xclbin` cargado (en PYNQ, `Overlay` carga uno) | Plan B sin rebuild: reservar los últimos MB de la DDR con `mem=` en un `uEnv.txt` de la SD y usar esa zona por `/dev/mem` (una capa `petalinux_mem.c`) |
+| Datos mal (`bad`, `wrong channel`) con status bien | HP0 en 32 bits | `sudo python3 hp_ports.py --fix` |
+| Se cuelga al leer registros | El PL no está programado o FCLK0 parado | Mirar `state` y el `dmesg` del FPGA Manager |
+
+Para quitar el diseño: `sudo fpgautil -R`. Al reiniciar la placa también se pierde: hay que
+repetir el paso 2.
+
 ## Lo que viene después (según lo que salga)
 
 1. **Si la SD sirve tal cual** (`/dev/mem` libre y CMA): compilar en el PC, cargar el bitstream
@@ -155,3 +264,4 @@ Qué busco, línea por línea:
 - [ ] Reconocimiento B (proyecto y herramientas de PetaLinux): en el PC de casa no hay WSL ni VM.
 - [x] Reconocimiento C (placa arrancada con PetaLinux): `gcc`, `/dev/mem` libre, CMA 16 MB,
       XRT 2.14 + `zocl.ko`, FPGA Manager con overlays, UIO como módulo. Sin rebuild.
+- [ ] Etapa 1 en PetaLinux: `fpgautil` + overlay propio, `ramp_test` sin cambios.
