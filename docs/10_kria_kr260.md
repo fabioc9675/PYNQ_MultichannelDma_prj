@@ -649,14 +649,16 @@ Ninguno de los dos da error en Vivado: solo se nota en la placa.
 **g. Comprobación de todo** (consola Tcl)
 
 Pega esto en la consola Tcl. Imprime la configuración de cada bloque nuevo y a qué está conectado
-cada reloj, reset, `overflow` e interrupción:
+cada reloj, reset, `overflow`, `ctrl` e interrupción (para relojes y resets imprime el pin que los
+**genera**, no el nombre de la red, que depende de cómo tiraste los cables):
 
 ```tcl
 foreach {c ps} {axi_mcdma_0 {c_include_mm2s c_num_s2mm_channels c_sg_length_width c_addr_width} axis_switch_0 {NUM_SI NUM_MI ARB_ON_TLAST ARB_ON_MAX_XFERS M00_AXIS_HIGHTDEST} axis_data_fifo_0 {FIFO_DEPTH FIFO_MODE} ramp_gpio {C_ALL_OUTPUTS C_GPIO_WIDTH C_IS_DUAL C_ALL_INPUTS_2 C_GPIO2_WIDTH} ovf_gpio {C_ALL_INPUTS C_GPIO_WIDTH} concat_ovf_lo {NUM_PORTS IN0_WIDTH} concat_ovf_hi {NUM_PORTS IN0_WIDTH} concat_mcdma_irq {NUM_PORTS} axi_mem_intercon {NUM_SI NUM_MI} ps8_0_axi_periph {NUM_MI}} { set l {}; foreach p $ps { lappend l "$p=[get_property CONFIG.$p [get_bd_cells $c]]" }; puts "$c: $l" }
 for {set n 0} {$n < 8} {incr n} { puts "axis_ramp_$n: CHANNEL=[get_property CONFIG.CHANNEL [get_bd_cells axis_ramp_$n]] overflow -> [get_bd_pins -quiet -of_objects [get_bd_nets -quiet -of_objects [get_bd_pins axis_ramp_$n/overflow]] -filter {DIR == I}]" }
 for {set n 1} {$n <= 8} {incr n} { puts "s2mm_ch${n}_introut -> [get_bd_pins -quiet -of_objects [get_bd_nets -quiet -of_objects [get_bd_pins axi_mcdma_0/s2mm_ch${n}_introut]] -filter {DIR == I}]" }
-foreach c [get_bd_cells {axi_mcdma_0 ramp_gpio ovf_gpio axis_switch_0 axi_mem_intercon axis_ramp_* axis_data_fifo_*}] { foreach p [get_bd_pins -of_objects $c -filter {(TYPE == clk || TYPE == rst) && DIR == I}] { puts "[get_property NAME $c]/[get_property NAME $p] <- [get_bd_nets -quiet -of_objects $p]" } }
-foreach p {M02_ACLK M03_ACLK M04_ACLK M02_ARESETN M03_ARESETN M04_ARESETN} { puts "ps8_0_axi_periph/$p <- [get_bd_nets -quiet -of_objects [get_bd_pins ps8_0_axi_periph/$p]]" }
+foreach d {concat_ovf_lo/dout concat_ovf_hi/dout concat_mcdma_irq/dout ramp_gpio/gpio_io_o} { puts "$d -> [lsort [get_bd_pins -quiet -of_objects [get_bd_nets -quiet -of_objects [get_bd_pins $d]] -filter {DIR == I}]]" }
+foreach c [get_bd_cells {axi_mcdma_0 ramp_gpio ovf_gpio axis_switch_0 axi_mem_intercon axis_ramp_* axis_data_fifo_*}] { foreach p [get_bd_pins -of_objects $c -filter {(TYPE == clk || TYPE == rst) && DIR == I}] { puts "[get_property NAME $c]/[get_property NAME $p] <- [get_bd_pins -quiet -of_objects [get_bd_nets -quiet -of_objects $p] -filter {DIR == O}]" } }
+foreach p {zynq_ultra_ps_e_0/saxihp0_fpd_aclk ps8_0_axi_periph/M02_ACLK ps8_0_axi_periph/M03_ACLK ps8_0_axi_periph/M04_ACLK ps8_0_axi_periph/M02_ARESETN ps8_0_axi_periph/M03_ARESETN ps8_0_axi_periph/M04_ARESETN} { puts "$p <- [get_bd_pins -quiet -of_objects [get_bd_nets -quiet -of_objects [get_bd_pins $p]] -filter {DIR == O}]" }
 ```
 
 Lo que debe salir:
@@ -678,15 +680,20 @@ axis_ramp_7: CHANNEL=8 overflow -> /concat_ovf_hi/In3
 s2mm_ch1_introut -> /concat_mcdma_irq/In0
 ...
 s2mm_ch8_introut -> /concat_mcdma_irq/In7
-axi_mcdma_0/s_axi_lite_aclk <- /clk_wiz_0_clk_out1
+concat_ovf_lo/dout -> /ramp_gpio/gpio2_io_i
+concat_ovf_hi/dout -> /ovf_gpio/gpio_io_i
+concat_mcdma_irq/dout -> /zynq_ultra_ps_e_0/pl_ps_irq1
+ramp_gpio/gpio_io_o -> /axis_ramp_0/ctrl /axis_ramp_1/ctrl ... /axis_ramp_7/ctrl
+axi_mcdma_0/axi_resetn <- /proc_sys_reset_1/peripheral_aresetn
+axi_mcdma_0/s_axi_aclk <- /clk_wiz_0/clk_out1
 ...
-ps8_0_axi_periph/M04_ARESETN <- /proc_sys_reset_1_peripheral_aresetn
+zynq_ultra_ps_e_0/saxihp0_fpd_aclk <- /clk_wiz_0/clk_out1
+...
+ps8_0_axi_periph/M04_ARESETN <- /proc_sys_reset_1/peripheral_aresetn
 ```
 
-Todos los relojes en la **misma red** que `clk_wiz_0/clk_out1` y todos los resets en la misma que
-`proc_sys_reset_1/peripheral_aresetn` (el nombre exacto de la red depende de cómo conectaste: lo que
-importa es que sea **una sola** para los relojes y **una sola** para los resets). Ninguna línea
-vacía después de `->` o `<-`.
+Todos los relojes `<- /clk_wiz_0/clk_out1` y todos los resets `<- /proc_sys_reset_1/peripheral_aresetn`
+(ni `clk_out2` ni `proc_sys_reset_2`). Ninguna línea vacía después de `->` o `<-`.
 
 **Si editas el BD más adelante, repite la comprobación.** Si re-customizas el switch, Vivado lo
 devuelve a sus valores de fábrica sin avisar.
