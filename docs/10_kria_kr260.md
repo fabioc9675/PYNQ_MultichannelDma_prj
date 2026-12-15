@@ -972,40 +972,52 @@ de la placa por sus **etiquetas**:
   HPM0_LPD a 32. Si importas este XSA en un proyecto PetaLinux, compáralo con el `afi0` del
   `pl.dtsi` que genera (`components/plnx_workspace/device-tree/device-tree/pl.dtsi`).
 
-### Paso 7 — Compilar el overlay
+### Paso 7 — Copiar los archivos a la placa
 
-`dtc` no corre en Windows. Dos opciones:
+Todo lo que necesita la placa, y de dónde sale:
 
-- **En la placa**, si tiene `dtc` (`which dtc`): se copia el `.dtsi` y se compila allí.
-- **En el servidor de PetaLinux** (Linux): `dtc` del sistema (`sudo apt install
-  device-tree-compiler`) o el de PetaLinux.
+| Archivo | Dónde está en el PC | Para qué |
+|---|---|---|
+| `kr260_mcdma8.bit.bin` | `Kria/kr260_mcdma8/out/` (lo hiciste en el paso 5) | el bitstream que carga el FPGA Manager |
+| `kr260_mcdma8.dtsi` | `Kria/kr260_mcdma8/` (en el repo) | el overlay; se compila en la placa (paso 8) |
+| `shell.json` | `Kria/kr260_mcdma8/` | solo para la opción A del paso 9 (`xmutil`) |
+| `uio_bind.sh` | `Kria/kr260_mcdma8/` | engancha los nodos UIO (paso 10) |
+| `sw/` (carpeta: `Makefile`, `mcdma8.c`, `mcdma8.h`, `ramp_test.c`, `stream8.c`) | `Kria/kr260_mcdma8/sw/` | los programas; se compilan en la placa (paso 11) |
+
+Nada más: ni el `.bit`, ni el XSA, ni el `.bif`. Desde el PC, en **Git Bash**, en la raíz del
+repo, con la IP de la placa (en la placa: `ip -4 addr`). **`-O`** porque algunas imágenes no traen
+`sftp-server` y el `scp` moderno lo necesita. `scp` pide la contraseña de `petalinux`:
 
 ```bash
-dtc -@ -I dts -O dtb -o kr260_mcdma8.dtbo kr260_mcdma8.dtsi
+scp -O Kria/kr260_mcdma8/out/kr260_mcdma8.bit.bin Kria/kr260_mcdma8/kr260_mcdma8.dtsi Kria/kr260_mcdma8/shell.json Kria/kr260_mcdma8/uio_bind.sh petalinux@<IP>:~/
+scp -O -r Kria/kr260_mcdma8/sw petalinux@<IP>:~/
 ```
 
-`-@` genera `__fixups__` para resolver `&fpga_full`, `&amba`, `&zynqmp_clk`, `&zynqmp_reset` y
-`&gic` contra el árbol de la placa al aplicarlo. Comprueba al revés (`dtc -I dtb -O dts
-kr260_mcdma8.dtbo`): un warning `Could not get phandle node` al descompilar es normal (son los
-huecos que rellena el kernel).
-
----
+Quedan en `/home/petalinux/` de la placa. Si `/` está en la SD, como en la imagen
+`Kria_Petalinux_OS`, siguen ahí tras reiniciar (ver §10.3). Si cambias algo en el PC (por ejemplo
+el `.dtsi`), vuelve a copiar solo ese archivo.
 
 ## 10.5 En la placa
 
 Usuario `petalinux`, archivos que se borran al reiniciar: ver §10.3.
 
-### Paso 8 — Copiar los archivos
+### Paso 8 — Compilar el overlay
 
-Desde el PC (Git Bash), con la IP de la placa. **`-O`** porque algunas imágenes no traen
-`sftp-server` y el `scp` moderno lo necesita:
+En la placa (`dtc` viene en la imagen; el paso 4 lo comprobó). `dtc` no corre en Windows; si tu
+imagen no lo trae, compílalo en cualquier PC con Linux (`sudo apt install device-tree-compiler`) y
+copia el `.dtbo` resultante a la placa.
 
 ```bash
-scp -O kr260_mcdma8.bit.bin kr260_mcdma8.dtbo Kria/kr260_mcdma8/shell.json Kria/kr260_mcdma8/uio_bind.sh petalinux@<IP>:~/
-scp -O -r Kria/kr260_mcdma8/sw petalinux@<IP>:~/
+cd ~
+dtc -@ -I dts -O dtb -o kr260_mcdma8.dtbo kr260_mcdma8.dtsi
+ls -l kr260_mcdma8.bit.bin kr260_mcdma8.dtbo shell.json uio_bind.sh sw/
+dtc -I dtb -O dts kr260_mcdma8.dtbo | grep -A2 "mcdma@\|gpio@"
 ```
 
-(Si compilas el overlay en la placa, copia también `kr260_mcdma8.dtsi` y haz el paso 7 allí.)
+`-@` genera `__fixups__` para resolver `&fpga_full`, `&amba`, `&zynqmp_clk`, `&zynqmp_reset` y
+`&gic` contra el árbol de la placa al aplicarlo. La última línea descompila el `.dtbo` y debe
+mostrar `mcdma@80010000`, `ovf_gpio@80020000` y `ramp_gpio@80030000` con sus `reg`. Un warning
+`Could not get phandle node` al descompilar es normal (son los huecos que rellena el kernel).
 
 ### Paso 9 — Cargar el diseño
 
@@ -1250,7 +1262,7 @@ Leer un FAIL:
 - [ ] Paso 2: `kria_bd` en `BD/`, base + 8 rampas, switch comprobado, validado, wrapper.
 - [ ] Paso 3: listas de Hog, commit, bitstream sin `-dirty`, WNS positivo, `out/` con `.bit` y XSA.
 - [ ] Paso 4: reconocimiento (etiquetas, UIO, XRT, `xmutil listapps`).
-- [ ] Pasos 5–7: `kr260_mcdma8.bit.bin` y `kr260_mcdma8.dtbo`.
+- [ ] Pasos 5–8: `kr260_mcdma8.bit.bin`, archivos copiados a la placa y `kr260_mcdma8.dtbo` compilado en ella.
 - [ ] Paso 9–10: overlay aplicado, 11 dispositivos UIO, 8 interrupciones en `/proc/interrupts`.
 - [ ] Etapa 1: `ramp_test` PASS.
 - [ ] Etapa 2: `stream8` PASS con P = 16; CPU con coalescing 0 / 1 / 8 / 40.
