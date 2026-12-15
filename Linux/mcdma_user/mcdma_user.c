@@ -75,6 +75,17 @@ void mcdma_s2mm_start(const mmio_t *mc, int ch, const s2mm_chain_t *c)
                mmio_read(mc, S2MM_REG(MCDMA_CHEN)) | (1u << (ch - 1)));
 }
 
+/* Give descriptor i back to the DMA while the channel runs: clear its status
+   (the DMA refuses a descriptor that is already Cmplt) and move TAILDESC to it.
+   CURDESC is not touched: the DMA is using it (as XMcdma_UpdateChanTDesc). */
+void s2mm_rearm(const mmio_t *mc, int ch, const s2mm_chain_t *c, int i)
+{
+    c->bd[i].status = 0;
+    c->bd[i].sideband = 0;
+    __sync_synchronize(); /* the cleared status before the new tail */
+    mmio_write(mc, S2MM_CH_REG(ch, MCDMA_TAILDESC), s2mm_bd_phys(c, i));
+}
+
 /* Does not read PKTDROP per channel: it clears on read */
 void mcdma_s2mm_print_regs(const mmio_t *mc, int nch)
 {

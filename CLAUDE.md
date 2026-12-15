@@ -322,7 +322,12 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           (Vitis 354), 11,0 % de muestras perdidas dentro de los paquetes, `gaps` ~1975/2000, últimas
           muestras +144 por canal (como la celda 7 PYNQ), **0 descartados y 0 saltos de TUSER**: el
           polling en Linux sigue al DMA incluso con un paquete cada ~5,8 µs. **Parte PYNQ de la
-          iteración 3 cerrada.** Siguiente: PetaLinux (falta saber versión, proyecto y XSA de la SD).
+          iteración 3 cerrada.** Código de las etapas 1–2 del usuario en el repo (idéntico a la guía).
+  - [ ] PetaLinux (`docs/09_petalinux.md`): escrito solo el reconocimiento (comandos de lectura: SD
+        desde el PC, proyecto/herramientas en el PC de casa, placa arrancada). El usuario lo hará en
+        casa (PYNQ-Z1, Vivado en `D:\Xilinx`); no recuerda la versión de PetaLinux de su SD. Con la
+        salida se decide: SD tal cual (`/dev/mem` + `fpgautil` + capa `petalinux_mem.c`) o proyecto
+        nuevo desde nuestro XSA (u-dma-buf como receta, `system-user.dtsi`, UIO para GIC 61..64).
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
       Vitis no sirve tal cual: guarda punteros de CPU en NXTDESC). Primero en el Linux de PYNQ

@@ -119,6 +119,7 @@ int mcdma_s2mm_reset(const mmio_t *mc);
 int s2mm_chain_init(s2mm_chain_t *c, dmamem_t *d, int n, uint32_t buf_bytes);
 uint32_t s2mm_bd_phys(const s2mm_chain_t *c, int i);
 void mcdma_s2mm_start(const mmio_t *mc, int ch, const s2mm_chain_t *c);
+void s2mm_rearm(const mmio_t *mc, int ch, const s2mm_chain_t *c, int i);
 void mcdma_s2mm_print_regs(const mmio_t *mc, int nch);
 
 #endif

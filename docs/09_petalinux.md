@@ -1,0 +1,112 @@
+# 9. Iteración 3 en PetaLinux: reconocimiento
+
+La librería de `Linux/mcdma_user/` ya funciona en el Linux de PYNQ (etapas 1 y 2 de `docs/08`).
+Ahora la llevamos a **PetaLinux**. La idea es cambiar solo dos piezas:
+
+| Pieza | En PYNQ | En PetaLinux (a decidir con lo que encontremos) |
+|---|---|---|
+| Memoria DMA | XRT (`pynq_mem.c`) | **u-dma-buf** (`Linux/udmabuf`, como receta de Yocto) o `reserved-memory` en el device tree |
+| Cargar el bitstream | `load_overlay.sh` (Python de PYNQ) | `fpgautil` con un `.bin`, o el bitstream dentro de `BOOT.BIN` |
+| Registros | `/dev/mem` | `/dev/mem` (si el kernel lo permite) o UIO |
+| Interrupciones | ninguna (polling) | 4 nodos UIO (`s2mm_ch1..4`, GIC 61..64), si queremos dejar el polling |
+
+`mcdma_user.c`, `ramp_test.c` y `stream_test.c` no deberían cambiar.
+
+Antes de escribir nada necesito saber **qué hay en tu SD y en tu PC de casa**. Esta sección son
+solo comandos de lectura: no cambian nada. Pégame la salida de cada bloque.
+
+## 9.0 Reconocimiento
+
+### A. La SD, desde el PC (Git Bash)
+
+Mete la SD en el PC. La partición de arranque (FAT) aparece como una unidad, por ejemplo `E:`.
+Cambia la letra si es otra:
+
+```bash
+SD=/e
+ls -la $SD
+strings $SD/image.ub 2>/dev/null | grep -m3 -iE "Linux version|petalinux"
+strings $SD/BOOT.BIN 2>/dev/null | grep -m5 -iE "xilinx|petalinux|20[12][0-9]\.[1-4]"
+```
+
+Qué busco: si hay `BOOT.BIN`, `image.ub` y `boot.scr` (PetaLinux típico); la versión del
+kernel y de PetaLinux; y si `BOOT.BIN` ya trae un bitstream (lo dirá el tamaño: con bitstream de la
+Z2 pasa de ~2 MB).
+
+### B. El proyecto y las herramientas, en el PC de casa
+
+PetaLinux solo corre en Linux (una máquina virtual o WSL con Ubuntu). En esa terminal:
+
+```bash
+echo $PETALINUX
+ls /opt /tools 2>/dev/null
+find ~ -maxdepth 4 -name project-spec -type d 2>/dev/null
+```
+
+Si aparece un proyecto (una carpeta con `project-spec/`), entra en ella y:
+
+```bash
+cat .petalinux/metadata 2>/dev/null
+ls project-spec/hw-description/ 2>/dev/null
+cat project-spec/meta-user/recipes-bsp/device-tree/files/system-user.dtsi 2>/dev/null
+ls project-spec/meta-user/recipes-modules project-spec/meta-user/recipes-apps 2>/dev/null
+```
+
+Qué busco: la versión de PetaLinux (lo ideal es **2022.2**, la misma que Vivado/Vitis; con otra
+versión el XSA de 2022.2 puede no servir), con qué XSA se hizo y qué personalizaciones tiene.
+Si no tienes el proyecto, no pasa nada: se crea uno nuevo desde nuestro XSA
+(`Products/mcdma_ramp_bd_wrapper.xsa`).
+
+### C. La placa arrancada con la SD de PetaLinux
+
+Arranca la PYNQ con la SD. Entra por la UART (115200) o por `ssh` (el usuario suele ser `root`
+o `petalinux`; la contraseña la sabes tú). En la placa:
+
+```bash
+cat /etc/os-release
+uname -a
+cat /proc/version
+cat /proc/cmdline
+grep -iE "memtotal|cma" /proc/meminfo
+ls /dev/mem /dev/uio* /dev/dma_heap /dev/udmabuf* 2>&1
+for u in /sys/class/uio/uio*; do echo "$u: $(cat $u/name)"; done 2>/dev/null
+which gcc make fpgautil python3 2>&1
+ls /lib/modules/$(uname -r)/ 2>&1
+ls /sys/class/fpga_manager/ && cat /sys/class/fpga_manager/fpga0/name /sys/class/fpga_manager/fpga0/state
+ls /proc/device-tree/ | grep -iE "amba|pl|fpga"
+ls /proc/device-tree/amba_pl* 2>/dev/null
+lsmod
+zcat /proc/config.gz 2>/dev/null | grep -E "STRICT_DEVMEM|CONFIG_DEVMEM|UIO|CMA=|CMA_SIZE|DMABUF_HEAPS|XILINX_DMA|FPGA_MGR|OF_OVERLAY"
+dmesg | grep -iE "cma|uio|fpga|dma" | head -30
+```
+
+Qué busco, línea por línea:
+
+- **Versión** de PetaLinux y del kernel, y con qué `gcc` se compiló el kernel.
+- **CMA**: cuánta hay (para u-dma-buf o `reserved-memory`).
+- **`/dev/mem`** y si `CONFIG_STRICT_DEVMEM` está puesto (si lo está, `/dev/mem` no deja tocar
+  los registros del PL y habrá que ir por UIO).
+- **UIO**, `dma_heap` o u-dma-buf: si ya hay alguno.
+- **`gcc` en la placa**: si no hay (lo normal en PetaLinux), compilaremos en el PC con el
+  `arm-linux-gnueabihf-gcc` de Vitis, como ya hice para verificar la etapa 1 y 2.
+- **`fpgautil` y `fpga_manager`**: para cargar nuestro bitstream sin reconstruir la imagen.
+- **`amba_pl`** en el device tree: qué diseño conoce el kernel (si es otro, el MCDMA no aparece; con
+  `/dev/mem` da igual, pero no habrá UIO ni interrupciones hasta que lo actualicemos).
+- **`XILINX_DMA`** y `lsmod`: si el driver del kernel podría agarrar el MCDMA (habría que apagar su
+  nodo en `system-user.dtsi`).
+
+## Lo que viene después (según lo que salga)
+
+1. **Si la SD sirve tal cual** (`/dev/mem` libre y CMA): compilar en el PC, cargar el bitstream
+   con `fpgautil`, y correr `ramp_test` con una capa de memoria nueva (`petalinux_mem.c`,
+   probablemente `reserved-memory` o u-dma-buf si ya está).
+2. **Si no**: proyecto PetaLinux nuevo con nuestro XSA, u-dma-buf como receta
+   (`Linux/udmabuf`), `system-user.dtsi` con los buffers, UIO para las 4 interrupciones y el nodo
+   del `xilinx_dma` deshabilitado.
+
+## Checklist
+
+- [x] Librería probada en PYNQ (`docs/08`: etapa 1, etapa 2 y exp. F).
+- [ ] Reconocimiento A (SD desde el PC).
+- [ ] Reconocimiento B (proyecto y herramientas de PetaLinux).
+- [ ] Reconocimiento C (placa arrancada con PetaLinux).
