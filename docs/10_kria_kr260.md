@@ -25,7 +25,7 @@ controlador de interrupciones, LEDs y ventilador), que viene en el repo.
 | | |
 |---|---|
 | Placa | **KR260** con fuente, cable Ethernet (o USB-UART, 115200) |
-| SD | Una imagen **PetaLinux 2022.2 para K26/KR260** que tenga: FPGA Manager (`fpgautil`, y `xmutil`/`dfx-mgr` si quieres la opción A del paso 9), `gcc` y `make`, **XRT** (`xrt`, `xrt-dev`) con el driver **`zocl`**, el driver **UIO** (`uio_pdrv_genirq`) y una **CMA** grande (`cma=` en la línea de arranque). La imagen `Kria_Petalinux_OS` cumple todo (`cma=900M`): **no hace falta reconstruir PetaLinux**. El paso 7 comprueba tu imagen |
+| SD | Una imagen **PetaLinux 2022.2 para K26/KR260** que tenga: FPGA Manager (`fpgautil`, y `xmutil`/`dfx-mgr` si quieres la opción A del paso 9), `gcc` y `make`, **XRT** (`xrt`, `xrt-dev`) con el driver **`zocl`**, el driver **UIO** (`uio_pdrv_genirq`) y una **CMA** grande (`cma=` en la línea de arranque). La imagen `Kria_Petalinux_OS` cumple todo (`cma=900M`): **no hace falta reconstruir PetaLinux**. El paso 4 comprueba tu imagen |
 | PC | Windows con **Vivado 2022.2** y **Vitis 2022.2** (para `bootgen`), **Git for Windows** (Git Bash) |
 | Compilar el overlay | `dtc`: en la placa (si la imagen lo trae) o en cualquier Linux (`sudo apt install device-tree-compiler`) |
 
@@ -220,7 +220,7 @@ Hay dos formas de construir, y las dos dan lo mismo:
 
 ### Paso 0 — Requisitos
 
-- **Vivado 2022.2** (y Vitis 2022.2 para `bootgen`, paso 4). Los archivos de placa de la KR260
+- **Vivado 2022.2** (y Vitis 2022.2 para `bootgen`, paso 5). Los archivos de placa de la KR260
   vienen con Vivado; compruébalo en **Git Bash** (cambia `/c/` por `/d/` si instalaste en `D:`):
 
   ```bash
@@ -619,7 +619,7 @@ All** (o clic derecho → *Assign All*): asigna lo que falta, que son los espaci
 (`axi_mcdma_0/Data_SG` y `Data_S2MM`) hacia la DDR por HP0 (`HP0_DDR_LOW` y `HP0_DDR_HIGH`).
 **Nada** debe quedar en *Unassigned*.
 
-Estas tres direcciones están escritas en el overlay de Linux (paso 5): si cambias alguna, cámbiala
+Estas tres direcciones están escritas en el overlay de Linux (paso 6): si cambias alguna, cámbiala
 también allí.
 
 ---
@@ -850,9 +850,51 @@ Lo que salió en mi build (Vivado 2022.2, en el PC, sin KR260):
 | PS en el XSA | HP0 (`SAXIGP2`) 128 bits, HPM0/1_FPD 128 (no usados), HPM0_LPD 32, `IRQ1` activado, `pl_clk0` 99,999 MHz |
 | `bootgen -arch zynqmp` | `.bit` 3 693 069 B → `.bit.bin` 3 692 936 B |
 
-## 10.3 Los archivos para la placa (en el PC)
+## 10.3 Comprobar la imagen de la placa (mientras se construye)
 
-### Paso 4 — El bitstream para el FPGA Manager: `.bit.bin`
+Este paso no necesita el bitstream: solo lee la imagen de la SD y no cambia nada. Hazlo mientras
+corre el build del paso 3; si a la imagen le falta algo, lo sabrás antes de preparar los archivos.
+Arranca la KR260 con la SD y entra por la UART o por `ssh petalinux@<IP>`.
+
+Usuario `petalinux`; `sudo` pide su contraseña. **El rootfs de esta imagen es un initrd
+(`root=/dev/ram0`): lo que copies a `/home` o `/lib/firmware` se pierde al reiniciar.** Guarda los
+archivos en la partición FAT de la SD si quieres que queden (`/run/media/...` o `/boot`; mira
+`mount`).
+
+### Paso 4 — Reconocimiento (solo lectura)
+
+```bash
+uname -r
+zcat /proc/config.gz | grep -E "CONFIG_UIO=|UIO_PDRV_GENIRQ|STRICT_DEVMEM|XILINX_DMA=|OF_OVERLAY|FPGA_MGR_ZYNQMP"
+lsmod | grep -E "uio|zocl"
+ls /proc/device-tree/__symbols__/ | grep -E "^(fpga_full|amba|zynqmp_clk|zynqmp_reset|gic)$"
+which gcc make dtc fpgautil xmutil
+ls /usr/include/xrt/xrt_bo.h /usr/lib/libxrt_coreutil.so*
+sudo xmutil listapps
+cat /sys/class/fpga_manager/fpga0/state
+ls /dev/dri /dev/uio* 2>&1
+grep -i cma /proc/meminfo
+cat /proc/cmdline
+mount | grep -E "mmcblk|ram0"
+```
+
+Qué buscar:
+
+- Las **5 etiquetas** (`fpga_full`, `amba`, `zynqmp_clk`, `zynqmp_reset`, `gic`): si falta
+  alguna, el overlay no se aplica; búscala en `ls /proc/device-tree/__symbols__/` y cambia el
+  nombre en el `.dtsi`.
+- `UIO_PDRV_GENIRQ`: `=m` (módulo) o `=y` (dentro del kernel). Cualquiera sirve con
+  `uio_bind.sh` (paso 10).
+- `gcc`, `make`, los headers y la librería de XRT: para compilar en la placa.
+- `xmutil listapps`: qué app está cargada en el PL (en la columna *Active*). Hay que descargarla
+  antes de cargar la nuestra.
+- `CmaTotal` grande (con `cma=900M`): la memoria DMA sale de ahí.
+- `/proc/cmdline` y `mount`: si el rootfs es un initrd (`root=/dev/ram0`) y dónde está montada la
+  partición FAT de la SD, que es donde conviene guardar los archivos.
+
+## 10.4 Los archivos para la placa (en el PC)
+
+### Paso 5 — El bitstream para el FPGA Manager: `.bit.bin`
 
 El `.bit` de Vivado lleva una cabecera de texto; el FPGA Manager de Linux quiere solo los datos.
 Lo convierte `bootgen` (de Vitis), con `-arch zynqmp`. El `.bit` ya está en
@@ -876,7 +918,7 @@ ls -l kr260_mcdma8.bit kr260_mcdma8.bit.bin
 debe salir unos cientos de bytes más corto que el `.bit` (la cabecera). Se tiene que llamar
 **`kr260_mcdma8.bit.bin`**: es el `firmware-name` del overlay.
 
-### Paso 5 — El overlay: `kr260_mcdma8.dtsi`
+### Paso 6 — El overlay: `kr260_mcdma8.dtsi`
 
 Un *device tree overlay* le cuenta al kernel qué hay en el PL cuando se carga. El nuestro
 ([`kr260_mcdma8.dtsi`](../Kria/kr260_mcdma8/kr260_mcdma8.dtsi)) tiene, pegado a nodos del árbol
@@ -902,7 +944,7 @@ de la placa por sus **etiquetas**:
   HPM0_LPD a 32. Si importas este XSA en un proyecto PetaLinux, compáralo con el `afi0` del
   `pl.dtsi` que genera (`components/plnx_workspace/device-tree/device-tree/pl.dtsi`).
 
-### Paso 6 — Compilar el overlay
+### Paso 7 — Compilar el overlay
 
 `dtc` no corre en Windows. Dos opciones:
 
@@ -921,39 +963,9 @@ huecos que rellena el kernel).
 
 ---
 
-## 10.4 En la placa
+## 10.5 En la placa
 
-Usuario `petalinux`; `sudo` pide su contraseña. **El rootfs de esta imagen es un initrd
-(`root=/dev/ram0`): lo que copies a `/home` o `/lib/firmware` se pierde al reiniciar.** Guarda los
-archivos en la partición FAT de la SD si quieres que queden (`/run/media/...` o `/boot`; mira
-`mount`).
-
-### Paso 7 — Reconocimiento (solo lectura)
-
-```bash
-uname -r
-zcat /proc/config.gz | grep -E "CONFIG_UIO=|UIO_PDRV_GENIRQ|STRICT_DEVMEM|XILINX_DMA=|OF_OVERLAY|FPGA_MGR_ZYNQMP"
-lsmod | grep -E "uio|zocl"
-ls /proc/device-tree/__symbols__/ | grep -E "^(fpga_full|amba|zynqmp_clk|zynqmp_reset|gic)$"
-which gcc make dtc fpgautil xmutil
-ls /usr/include/xrt/xrt_bo.h /usr/lib/libxrt_coreutil.so*
-sudo xmutil listapps
-cat /sys/class/fpga_manager/fpga0/state
-ls /dev/dri /dev/uio* 2>&1
-grep -i cma /proc/meminfo
-```
-
-Qué buscar:
-
-- Las **5 etiquetas** (`fpga_full`, `amba`, `zynqmp_clk`, `zynqmp_reset`, `gic`): si falta
-  alguna, el overlay no se aplica; búscala en `ls /proc/device-tree/__symbols__/` y cambia el
-  nombre en el `.dtsi`.
-- `UIO_PDRV_GENIRQ`: `=m` (módulo) o `=y` (dentro del kernel). Cualquiera sirve con
-  `uio_bind.sh` (paso 10).
-- `gcc`, `make`, los headers y la librería de XRT: para compilar en la placa.
-- `xmutil listapps`: qué app está cargada en el PL (en la columna *Active*). Hay que descargarla
-  antes de cargar la nuestra.
-- `CmaTotal` grande (con `cma=900M`): la memoria DMA sale de ahí.
+Usuario `petalinux`, archivos que se borran al reiniciar: ver §10.3.
 
 ### Paso 8 — Copiar los archivos
 
@@ -965,7 +977,7 @@ scp -O kr260_mcdma8.bit.bin kr260_mcdma8.dtbo Kria/kr260_mcdma8/shell.json Kria/
 scp -O -r Kria/kr260_mcdma8/sw petalinux@<IP>:~/
 ```
 
-(Si compilas el overlay en la placa, copia también `kr260_mcdma8.dtsi` y haz el paso 6 allí.)
+(Si compilas el overlay en la placa, copia también `kr260_mcdma8.dtsi` y haz el paso 7 allí.)
 
 ### Paso 9 — Cargar el diseño
 
@@ -1048,7 +1060,7 @@ warnings (`gcc` de la imagen, `-lxrt_coreutil`).
 
 ---
 
-## 10.5 Etapa 1: una rampa (`ramp_test`)
+## 10.6 Etapa 1: una rampa (`ramp_test`)
 
 ```bash
 sudo ./ramp_test
@@ -1087,7 +1099,7 @@ Si `phys` sale por encima de `0x1_0000_0000`, perfecto: es para eso el MCDMA de 
 
 ---
 
-## 10.6 Etapa 2: las 8 rampas en continuo (`stream8`)
+## 10.7 Etapa 2: las 8 rampas en continuo (`stream8`)
 
 ```
 sudo ./stream8 [periodo] [coalescing] [paquetes]        por defecto: 16 8 2000
@@ -1158,7 +1170,7 @@ Leer un FAIL:
 
 ---
 
-## 10.7 Si algo falla
+## 10.8 Si algo falla
 
 | Síntoma | Causa probable | Qué hacer |
 |---|---|---|
@@ -1167,14 +1179,14 @@ Leer un FAIL:
 | `xrtBOAlloc(...) failed` | sin memoria CMA o `zocl` raro | `grep -i cma /proc/meminfo`; cerrar otras apps de XRT |
 | `MCDMA reset did not finish` / el programa se cuelga al leer | PL sin programar o sin reloj | `fpga0/state`, que `clocking0` esté en `/proc/device-tree/axi/` |
 | `Failed to apply Overlay`, `dmesg`: `changing value of ...` | el overlay redefine una propiedad existente | quitarla del `.dtsi` |
-| `dmesg`: `Reference to non-existent node or label` | una etiqueta no existe en esta imagen | paso 7: buscar el nombre real en `__symbols__` |
+| `dmesg`: `Reference to non-existent node or label` | una etiqueta no existe en esta imagen | paso 4: buscar el nombre real en `__symbols__` |
 | `Region already has overlay applied` | quedó otra app o un intento fallido | `xmutil unloadapp` / `fpgautil -R`; si no, reiniciar |
 | datos correctos pero `phys` raro y fallos de bus (`ERR` ≠ 0) | ancho de HP0 distinto | revisar `afi0` contra el `pl.dtsi` de PetaLinux |
 | todo el tráfico al canal 1, o solo llega el canal 1 | switch con `TDEST` 0..0 o arbitraje por palabra | comprobación Tcl del paso 2 |
 
 ---
 
-## 10.8 Qué está probado y qué no
+## 10.9 Qué está probado y qué no
 
 **Probado (en el PC, sin KR260):**
 
@@ -1198,7 +1210,7 @@ Leer un FAIL:
 **No probado (nada ha corrido en una KR260):**
 
 - El overlay: no está compilado con `dtc` (no hay `dtc` en este PC). Puntos dudosos: los nombres de
-  las etiquetas en el árbol de esta imagen (paso 7), los valores de `afi0` y las líneas de reset.
+  las etiquetas en el árbol de esta imagen (paso 4), los valores de `afi0` y las líneas de reset.
 - `xmutil loadapp` con este `shell.json`, y `uio_bind.sh`.
 - Que `xrtBOAlloc` sin `xclbin` funcione en el XRT de esta imagen (en la PYNQ-Z1, con XRT 2.14, sí).
 - Los programas en la placa: las salidas de las etapas 1 y 2 son **predicciones**.
@@ -1209,8 +1221,8 @@ Leer un FAIL:
 - [ ] Paso 1: `./hog.sh CREATE kr260_mcdma8`, proyecto abierto en la GUI.
 - [ ] Paso 2: `kria_bd` en `BD/`, base + 8 rampas, switch comprobado, validado, wrapper.
 - [ ] Paso 3: listas de Hog, commit, bitstream sin `-dirty`, WNS positivo, `out/` con `.bit` y XSA.
-- [ ] Paso 4–6: `kr260_mcdma8.bit.bin` y `kr260_mcdma8.dtbo`.
-- [ ] Paso 7: reconocimiento (etiquetas, UIO, XRT, `xmutil listapps`).
+- [ ] Paso 4: reconocimiento (etiquetas, UIO, XRT, `xmutil listapps`).
+- [ ] Pasos 5–7: `kr260_mcdma8.bit.bin` y `kr260_mcdma8.dtbo`.
 - [ ] Paso 9–10: overlay aplicado, 11 dispositivos UIO, 8 interrupciones en `/proc/interrupts`.
 - [ ] Etapa 1: `ramp_test` PASS.
 - [ ] Etapa 2: `stream8` PASS con P = 16; CPU con coalescing 0 / 1 / 8 / 40.
