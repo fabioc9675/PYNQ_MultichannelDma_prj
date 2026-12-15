@@ -1265,13 +1265,23 @@ Leer un FAIL:
   64 bits (`CURDESC`/`TAILDESC` y los campos MSB del descriptor), registros por UIO (`map0`) en
   lugar de `/dev/mem`, y memoria de XRT en ZynqMP.
 
-**No probado (nada ha corrido en una KR260):**
+**Probado en una KR260** (PetaLinux 2022.2, kernel 5.15.36, imagen `xilinx-kr260-starterkit`;
+bitstream de Hog `kr260_mcdma8-v0.0.1-87BA9FE`, síntesis global):
 
-- El overlay: no está compilado con `dtc` (no hay `dtc` en este PC). Puntos dudosos: los nombres de
-  las etiquetas en el árbol de esta imagen (paso 4), los valores de `afi0` y las líneas de reset.
-- `xmutil loadapp` con este `shell.json`, y `uio_bind.sh`.
-- Que `xrtBOAlloc` sin `xclbin` funcione en el XRT de esta imagen (en la PYNQ-Z1, con XRT 2.14, sí).
-- Los programas en la placa: las salidas de las etapas 1 y 2 son **predicciones**.
+- Pasos 4–11 tal como están en esta guía: reconocimiento, `bootgen`, overlay compilado en la placa
+  (con los *warnings* esperados del paso 8), `xmutil loadapp` con este `shell.json`, `zocl`
+  cargado solo (`renderD128`), `uio_bind.sh` (11 UIO más los 4 `axi-pmon` de la imagen), las 8
+  interrupciones en GIC 136..143, y `make` sin warnings contra el XRT 2.14 de la imagen.
+- Etapa 1 (`ramp_test`): **PASS**, igual a la predicción; 4102 µs, memoria de XRT en
+  `phys 0x3FA00000` (`xrtBOAlloc` sin `xclbin` funciona).
+
+**Aún no probado en la KR260:**
+
+- La etapa 2 (`stream8`) y la prueba 3: sus salidas son **predicciones**.
+
+**Antes de la placa (lo que se probó en el PC):**
+
+- El overlay no se pudo compilar en el PC (no hay `dtc` en Windows); se compiló en la placa.
 
 
 ## Checklist
@@ -1282,6 +1292,6 @@ Leer un FAIL:
 - [ ] Paso 4: reconocimiento (etiquetas, UIO, XRT, `xmutil listapps`).
 - [ ] Pasos 5–8: `kr260_mcdma8.bit.bin`, archivos copiados a la placa y `kr260_mcdma8.dtbo` compilado en ella.
 - [ ] Paso 9–10: overlay aplicado, 11 dispositivos UIO, 8 interrupciones en `/proc/interrupts`.
-- [ ] Etapa 1: `ramp_test` PASS.
+- [ ] Etapa 1: `ramp_test` PASS (en mi KR260: 4102 µs).
 - [ ] Etapa 2: `stream8` PASS con P = 16; CPU con coalescing 0 / 1 / 8 / 40.
 - [ ] Prueba 3: periodo mínimo sin pérdidas en la KR260.

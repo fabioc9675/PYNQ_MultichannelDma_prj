@@ -426,6 +426,15 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         → `EXPORT_XSA=true` en `[hog]` de `hog.conf`. Riesgo para un clon limpio: Hog genera los IP antes de que
         `post-creation.tcl` ponga `board_connections` → 7 IP *locked* ("IP board connections change") en la
         copia de prueba; sin probar un build desde clon limpio.
+  - [x] Pasos 5–11 y **etapa 1 en la KR260: PASS** a la primera. `.bit.bin` 131 B menos (palabras de 32 bits
+        volteadas, sync en el byte 80). El `.bd` del usuario tiene otras direcciones (hizo Assign All): MCDMA
+        0x8001_0000, ovf 0x8002, ramp 0x8003, LEDs 0x8004 → `.dtsi`, script y guía adaptados (opción del
+        usuario, sin rebuild); el paso g imprime ahora las direcciones. `dtc` en la placa: warnings
+        `reg_format` (supone `#size-cells` 1; `amba` = `/axi` tiene 2 y 2, comprobado) y de phandles, todos
+        esperados. `xmutil unloadapp` + `loadapp kr260_mcdma8` OK, `zocl` autocargado (`renderD128`),
+        `uio_bind.sh` → uio4 mcdma, uio5 ovf, uio6 ramp, uio7..14 s2mm_ch1..8; GIC 136..143 Level. `make` sin
+        warnings. `ramp_test`: 8/8, `0x8C000800`, TUSER 0..7, gaps 0, **4102 µs**, 1 descartado, CMA de XRT en
+        `phys 0x3FA00000`. Siguiente: `stream8`.
   - [x] Paso 4 (reconocimiento) en la KR260 del usuario (`xilinx-kr260-starterkit-20222`, 5.15.36,
         PetaLinux 2022.2): `UIO_PDRV_GENIRQ=m` cargado, `XILINX_DMA=y`, las 5 etiquetas, gcc/make/dtc/
         fpgautil/xmutil, CMA 900 MB. Headers de XRT en **`/usr/include/xrt/xrt/xrt_bo.h`** (vale con
