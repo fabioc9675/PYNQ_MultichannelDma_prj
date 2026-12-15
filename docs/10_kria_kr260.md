@@ -928,11 +928,13 @@ all:
   kr260_mcdma8.bit
 }
 EOF
-/d/Xilinx/Vitis/2022.2/bin/bootgen.bat -image kr260_mcdma8.bif -arch zynqmp -process_bitstream bin -w on
+BOOTGEN=$(ls /c/Xilinx/Vitis/2022.2/bin/bootgen.bat /d/Xilinx/Vitis/2022.2/bin/bootgen.bat 2>/dev/null | head -1)
+echo "$BOOTGEN"                   # debe mostrar la ruta de bootgen.bat
+"$BOOTGEN" -image kr260_mcdma8.bif -arch zynqmp -process_bitstream bin -w on
 ls -l kr260_mcdma8.bit kr260_mcdma8.bit.bin
 ```
 
-(Con Vitis en `C:\Xilinx`, cambia `/d/` por `/c/`; en Linux, `bootgen` sin `.bat`.) El `.bit.bin`
+(`BOOTGEN` busca Vitis en `C:\Xilinx` y en `D:\Xilinx`; si lo tienes en otro sitio, pon la ruta a mano. En Linux, `bootgen` sin `.bat`.) El `.bit.bin`
 debe salir unos cientos de bytes más corto que el `.bit` (la cabecera). Se tiene que llamar
 **`kr260_mcdma8.bit.bin`**: es el `firmware-name` del overlay.
 
