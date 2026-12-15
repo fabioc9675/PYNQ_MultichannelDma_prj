@@ -856,10 +856,12 @@ Este paso no necesita el bitstream: solo lee la imagen de la SD y no cambia nada
 corre el build del paso 3; si a la imagen le falta algo, lo sabrás antes de preparar los archivos.
 Arranca la KR260 con la SD y entra por la UART o por `ssh petalinux@<IP>`.
 
-Usuario `petalinux`; `sudo` pide su contraseña. **El rootfs de esta imagen es un initrd
-(`root=/dev/ram0`): lo que copies a `/home` o `/lib/firmware` se pierde al reiniciar.** Guarda los
-archivos en la partición FAT de la SD si quieres que queden (`/run/media/...` o `/boot`; mira
-`mount`).
+Usuario `petalinux`; `sudo` pide su contraseña. **Dónde quedan los archivos:** en la imagen
+`Kria_Petalinux_OS` la línea de arranque dice `root=/dev/ram0`, pero eso es solo el initrd de
+arranque: luego pasa a la SD, y `/` es **`/dev/sda2` (ext4)** y `/boot` es `/dev/sda1` (FAT). La
+SD va por el lector USB de la KR260, por eso se llama `sda` y no `mmcblk`. Lo que copies a `/home`
+queda al reiniciar. Si en tu imagen `/` no es una partición de la SD (`mount` no muestra `on /`
+con un `/dev/...`), los archivos se pierden al reiniciar: guárdalos en `/boot`.
 
 ### Paso 4 — Reconocimiento (solo lectura)
 
@@ -869,13 +871,14 @@ zcat /proc/config.gz | grep -E "CONFIG_UIO=|UIO_PDRV_GENIRQ|STRICT_DEVMEM|XILINX
 lsmod | grep -E "uio|zocl"
 ls /proc/device-tree/__symbols__/ | grep -E "^(fpga_full|amba|zynqmp_clk|zynqmp_reset|gic)$"
 which gcc make dtc fpgautil xmutil
-ls /usr/include/xrt/xrt_bo.h /usr/lib/libxrt_coreutil.so*
+ls /usr/include/xrt/xrt/xrt_bo.h /usr/include/uuid/uuid.h /usr/lib/libxrt_coreutil.so*
+find /lib/modules/$(uname -r) -name "zocl*"
 sudo xmutil listapps
 cat /sys/class/fpga_manager/fpga0/state
 ls /dev/dri /dev/uio* 2>&1
 grep -i cma /proc/meminfo
 cat /proc/cmdline
-mount | grep -E "mmcblk|ram0"
+mount | grep " on / "; lsblk
 ```
 
 Qué buscar:
@@ -885,12 +888,20 @@ Qué buscar:
   nombre en el `.dtsi`.
 - `UIO_PDRV_GENIRQ`: `=m` (módulo) o `=y` (dentro del kernel). Cualquiera sirve con
   `uio_bind.sh` (paso 10).
-- `gcc`, `make`, los headers y la librería de XRT: para compilar en la placa.
+- `gcc`, `make`, los headers de XRT (`/usr/include/xrt/xrt/xrt_bo.h`: el programa los incluye como
+  `<xrt/xrt_bo.h>` con `-I/usr/include/xrt`), `uuid.h` y `libxrt_coreutil.so`: para compilar en la
+  placa.
+- `zocl.ko`: el driver de XRT, como módulo. Es normal que **no** salga en `lsmod` ni haya
+  `/dev/dri/renderD128` todavía: se carga solo cuando el overlay (paso 9) trae el nodo `zocl`. Un
+  `/dev/dri/card0` que ya exista es el de la salida DisplayPort, no el de XRT.
+- `/dev/uio0..3` que ya existan suelen ser monitores de rendimiento del árbol base (`cat
+  /sys/class/uio/uio*/name` → `axi-pmon`). No molestan: el programa busca sus UIO por nombre.
 - `xmutil listapps`: qué app está cargada en el PL (en la columna *Active*). Hay que descargarla
   antes de cargar la nuestra.
 - `CmaTotal` grande (con `cma=900M`): la memoria DMA sale de ahí.
-- `/proc/cmdline` y `mount`: si el rootfs es un initrd (`root=/dev/ram0`) y dónde está montada la
-  partición FAT de la SD, que es donde conviene guardar los archivos.
+- `mount` y `lsblk`: qué partición es `/` (ver arriba: si es de la SD, lo de `/home` queda).
+- `xmutil listapps` puede mostrar otras apps de pruebas anteriores en `/lib/firmware/xilinx/`; si
+  no están activas, no estorban.
 
 ## 10.4 Los archivos para la placa (en el PC)
 
