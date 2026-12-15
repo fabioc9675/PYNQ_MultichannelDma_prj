@@ -1336,9 +1336,17 @@ bitstream de Hog `kr260_mcdma8-v0.0.1-87BA9FE`, síntesis global):
   255, ~4,7 % de muestras perdidas (última muestra ~1 072 400 en lugar de 1 023 999) → el S2MM
   sostiene **~381 MB/s** (0,953 palabras/ciclo; en una Zynq-7000, 354). Con 8 canales, **P ≥ 10**.
 
-**Qué no revisa `stream8`:** de cada paquete lee solo la primera y la última muestra (además del
-estado y el sideband). Detecta cualquier muestra perdida (la última ≠ primera + 511), pero no una
-palabra corrupta en medio del paquete. La revisión muestra a muestra solo la hace `ramp_test`.
+- Etapa 2, prueba 4 (`full`, coalescing 8): **P = 10 PASS con las 8 192 000 muestras revisadas**
+  (wrong 0, missing 0 en los 8 canales), CPU 20,8 %; la revisión tarda 963 ms (~118 ns por lectura
+  sin caché). **P = 8**: wrong 0 (ninguna palabra corrupta) y ~48 400 muestras perdidas por canal
+  en ~1940 agujeros (= los `gaps` de la revisión rápida), todos de **25 muestras o menos** (media
+  24,99): **un agujero de ~25 muestras al principio de casi cada paquete** (el primero en la
+  palabra 3 del paquete). Los primeros 49–67 paquetes no pierden nada: la FIFO de 2048 absorbe el
+  déficit hasta llenarse.
+
+La revisión rápida de `stream8` (sin `full`) lee solo la primera y la última muestra de cada
+paquete: detecta cualquier muestra perdida, pero no una palabra corrupta en medio. El modo `full`
+revisa todas.
 
 **Antes de la placa (lo que se probó en el PC):**
 
@@ -1346,7 +1354,7 @@ palabra corrupta en medio del paquete. La revisión muestra a muestra solo la ha
   simulado del DMA en el PC: sin fallas PASS; con 60 muestras perdidas cada 10 paquetes cuenta
   12 000 en 200 agujeros y el primero en el paquete 9; con 1 perdida, 200 en 200; con un bit
   cambiado en una palabra en medio de un paquete, `wrong 1` y 0 agujeros (el modo normal da PASS
-  con esa palabra corrupta). **Sin probar en la KR260.**
+  con esa palabra corrupta).
 
 - El overlay no se pudo compilar en el PC (no hay `dtc` en Windows); se compiló en la placa.
 
