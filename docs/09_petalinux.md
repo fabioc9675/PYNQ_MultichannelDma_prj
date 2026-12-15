@@ -482,7 +482,8 @@ memoria DMA en **`phys 0x1F......`**, que es donde está la CMA de esta imagen (
 `0x1F000000`).
 
 Si un intento falla, quita lo que quedó con `sudo fpgautil -R` antes de repetir (borra la carpeta
-`full` de `overlays/`). Para quitar el diseño: `sudo fpgautil -R`. Al reiniciar la placa también se pierde y hay que
+`full` de `overlays/`). Si el fallo fue después de programar el PL, la región queda ocupada y hace
+falta **reiniciar** (ver la tabla de abajo). Para quitar el diseño: `sudo fpgautil -R`. Al reiniciar la placa también se pierde y hay que
 repetir el paso 10.
 
 ### Si algo falla
@@ -490,6 +491,7 @@ repetir el paso 10.
 | Síntoma | Causa probable | Qué hacer |
 |---|---|---|
 | `Failed to apply Overlay`, en `dmesg` `changing value of #address-cells is not allowed` | El overlay redefine propiedades de un nodo existente | Quitarlas del `.dtsi`, `sudo fpgautil -R` y cargar otra vez |
+| Después de un intento fallido: `Region already has overlay applied` y `pre-apply notifier error -22` | El intento fallido programó el PL (eso va antes de validar el overlay) y dejó la región `fpga-full` marcada como ocupada; `fpgautil -R` no lo limpia (`Could not find overlay #0`) | **Reiniciar la placa** (`sudo reboot`) y cargar otra vez |
 | `fpgautil`: firmware no encontrado | `firmware-name` distinto del nombre del archivo | Los dos deben ser `mcdma_ramp.bit.bin` |
 | `dtc`: `Reference to non-existent node or label "fpga_full"` | Faltó `-@` al compilar | Recompilar con `-@` |
 | `xrtDeviceOpen(0) failed` | No hay `/dev/dri`: `zocl` no se cargó | `sudo modprobe zocl` y mirar `dmesg` |

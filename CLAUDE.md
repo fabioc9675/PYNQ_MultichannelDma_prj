@@ -365,7 +365,9 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           `&fpga_full` (copiado del `base.dtbo`) choca con el 1 del árbol base → `OF: overlay: ERROR:
           changing value of #address-cells is not allowed in /fpga-full`; `fpgautil` cargó el bitstream
           igual (sin fclk ni zocl, sin `/dev/dri`). Corregido en la guía (quitar esas líneas,
-          `fpgautil -R`, recargar). `zocl` ya cargado con `modprobe`.
+          `fpgautil -R`, recargar). `zocl` ya cargado con `modprobe`. 2.º intento (dtsi bien): `Region
+          already has overlay applied`: el 1.º programó el PL en el pre-apply y dejó `region->info`
+          puesto al fallar; `-R` no lo limpia (`Could not find overlay #0`) → reiniciar la placa.
           **Contraseñas** (ssh/sudo): las escribe el usuario, nunca Claude.
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
