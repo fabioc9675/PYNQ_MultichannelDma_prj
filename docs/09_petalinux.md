@@ -425,6 +425,10 @@ sudo python3 ~/hp_ports.py
 Espero `64-bit` en HP0 (es una predicción: no sé cómo lo usaba tu diseño viejo). Si sale `32-bit`,
 córrelo con `--fix` antes de usar el DMA.
 
+Salida en la placa: los cuatro puertos con `RDCHAN_CTRL 0x00000000` y `WRCHAN_CTRL 0x00000F00`, los
+**valores de reset**, con el bit 0 en 0: **64 bits**, no hace falta `--fix`. El FSBL del diseño viejo
+no tocó estos registros.
+
 ### 9.1.4 Cargar el diseño y correr
 
 **Paso 10 — Cargar.** En la placa:
