@@ -74,5 +74,17 @@ borrar), los tiempos, el `overflow` ni los errores del DMA.
 - Contra el modelo (mingw64 en Windows): `ramp_test` PASS; `stream8` con coalescing 0, 1, 8 y 40
   PASS (250 interrupciones por canal con 8, 50 con 40), con `full` PASS; con `SIM_LOSS=60` cuenta
   12 000 muestras en 200 agujeros; con `SIM_CORRUPT=1`, `wrong 1` y 0 agujeros.
-- **No se ha corrido en la KR260** esta versión (sí el código original de `Kria/kr260_mcdma8/sw/`,
-  del que sale línea a línea). Ni `make sim` en un Linux de verdad.
+- **En la KR260** (`make` en la placa sin warnings, gcc + XRT 2.14 de la imagen), mismos resultados
+  que el código original:
+
+  | Prueba | Resultado |
+  |---|---|
+  | `ramp_test` | PASS, 8/8, `0x8C000800`, TUSER 0..7, gaps 0, 4102 µs, 1 descartado |
+  | `stream8` (P 16, coalescing 8) | PASS, 8 × 2000, 250 interrupciones por canal, CPU 14,4 % |
+  | `stream8 16 0` (polling) | PASS, CPU 99,9 % |
+  | `stream8 10 8 2000 full` | PASS, 8 192 000 muestras, wrong 0, missing 0, revisión 948 ms |
+
+  En la corrida `full`, 245 interrupciones por canal con hasta 51–56 paquetes en una: una vez el
+  proceso tardó ~2,6 ms en despertar (Linux no es tiempo real). Sin pérdidas; con el anillo de 128
+  descriptores a P = 10 habría ~6,5 ms de margen.
+- Sin probar: `make sim` en un Linux de verdad (solo en Windows con mingw64).
