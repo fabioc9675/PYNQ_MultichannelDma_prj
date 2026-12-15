@@ -420,6 +420,12 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
       (`Kria_Petalinux_OS`, xilinx-k26-kr, initrd, `cma=900M`, gcc/xrt/zocl/fpgautil): sin rebuild.
       Build en el PC: WNS +1.074, 8831 LUT, 8 URAM; C compilado para aarch64 sin warnings (stubs XRT).
       **Nada probado en la KR260 todavía.**
+  - [x] Build con Hog del usuario: `kr260_mcdma8-v0.0.1-87BA9FE` (limpio), síntesis **global** (`synth_flow_mode`
+        None **en el `.bd`**: es propiedad del `.bd`, no del proyecto), WNS +1.017, WHS +0.009, 8999 LUT, 12 641 FF,
+        2,5 BRAM, 8 URAM. **Hog no exportó el XSA**: `IsZynq` solo reconoce `xc7z*`/`xczu*` y la parte es `xck26`
+        → `EXPORT_XSA=true` en `[hog]` de `hog.conf`. Riesgo para un clon limpio: Hog genera los IP antes de que
+        `post-creation.tcl` ponga `board_connections` → 7 IP *locked* ("IP board connections change") en la
+        copia de prueba; sin probar un build desde clon limpio.
   - [x] Paso 4 (reconocimiento) en la KR260 del usuario (`xilinx-kr260-starterkit-20222`, 5.15.36,
         PetaLinux 2022.2): `UIO_PDRV_GENIRQ=m` cargado, `XILINX_DMA=y`, las 5 etiquetas, gcc/make/dtc/
         fpgautil/xmutil, CMA 900 MB. Headers de XRT en **`/usr/include/xrt/xrt/xrt_bo.h`** (vale con

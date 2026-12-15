@@ -852,7 +852,7 @@ Lo que salió en mi build (Vivado 2022.2, en el PC, sin KR260):
 |---|---|
 | Comprobación del switch | `ARB_ON_TLAST 1`, `ARB_ON_MAX_XFERS 0`, `M00_AXIS_HIGHTDEST 0x7` |
 | Direcciones | MCDMA `0x8010_0000`, `ramp_gpio` `0x8011_0000`, `ovf_gpio` `0x8012_0000` (64K); las del base sin cambios; SG y S2MM ven `HP0_DDR_LOW` (2 GB en 0) y `HP0_DDR_HIGH` (32 GB en `0x8_0000_0000`) |
-| Timing | **WNS +1.074 ns**, WHS +0.010 ns, 0 caminos fallando |
+| Timing | **WNS +1.074 ns**, WHS +0.010 ns, 0 caminos fallando (con Hog y síntesis global: WNS +1.017, WHS +0.009, 8999 LUT, 12 641 FF) |
 | Recursos | 8831 LUT (7,5 %), 12 655 FF (5,4 %), 2,5 BRAM, **8 URAM** (las 8 FIFO de 2048 van en UltraRAM), 0 DSP |
 | PS en el XSA | HP0 (`SAXIGP2`) 128 bits, HPM0/1_FPD 128 (no usados), HPM0_LPD 32, `IRQ1` activado, `pl_clk0` 99,999 MHz |
 | `bootgen -arch zynqmp` | `.bit` 3 693 069 B → `.bit.bin` 3 692 936 B |
