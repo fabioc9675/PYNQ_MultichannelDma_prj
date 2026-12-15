@@ -173,10 +173,10 @@ kernel, no para un programa. Aquí lo hacemos todo desde el programa, con tres p
 | Bloque | Dirección | Tamaño | Nodo UIO |
 |---|---|---|---|
 | `axi_intc_0` (base) | `0x8000_0000` | 64K | — |
-| `uf_leds` (base) | `0x800A_0000` | 64K | — |
-| `axi_mcdma_0` | **`0x8010_0000`** | 64K | `mcdma` |
-| `ramp_gpio`: ch1 salida `ctrl`, ch2 entrada overflow 1..4 | **`0x8011_0000`** | 64K | `ramp_gpio` |
-| `ovf_gpio`: entrada overflow 5..8 | **`0x8012_0000`** | 64K | `ovf_gpio` |
+| `axi_mcdma_0` | **`0x8001_0000`** | 64K | `mcdma` |
+| `ovf_gpio`: entrada overflow 5..8 | **`0x8002_0000`** | 64K | `ovf_gpio` |
+| `ramp_gpio`: ch1 salida `ctrl`, ch2 entrada overflow 1..4 | **`0x8003_0000`** | 64K | `ramp_gpio` |
+| `uf_leds` (base; el diseño base la pone en `0x800A_0000`) | `0x8004_0000` | 64K | — |
 
 | Interrupción | `pl_ps_irq1` | GIC | SPI (device tree) | Nodo UIO |
 |---|---|---|---|---|
@@ -610,17 +610,19 @@ En *Network 0* (o bajo `zynq_ultra_ps_e_0 → Data`), pon a mano (**Master Base 
 
 | Bloque / interfaz | Dirección | Rango |
 |---|---|---|
-| `axi_mcdma_0/S_AXI_LITE` | **`0x8010_0000`** (el editor puede mostrarla como `0x00_8010_0000`) | 64K |
-| `ramp_gpio/S_AXI` | **`0x8011_0000`** | 64K |
-| `ovf_gpio/S_AXI` | **`0x8012_0000`** | 64K |
+| `axi_intc_0/S_AXI` (base) | `0x8000_0000` (no la toques) | 64K |
+| `axi_mcdma_0/S_AXI_LITE` | **`0x8001_0000`** (el editor puede mostrarla como `0x00_8001_0000`) | 64K |
+| `ovf_gpio/S_AXI` | **`0x8002_0000`** | 64K |
+| `ramp_gpio/S_AXI` | **`0x8003_0000`** | 64K |
+| `uf_leds/S_AXI` (base) | **`0x8004_0000`** (el diseño base la deja en `0x800A_0000`: cámbiala) | 64K |
 
-Las del diseño base (`axi_intc_0` en `0x8000_0000`, `uf_leds`) no se tocan. Luego botón **Assign
-All** (o clic derecho → *Assign All*): asigna lo que falta, que son los espacios del MCDMA
-(`axi_mcdma_0/Data_SG` y `Data_S2MM`) hacia la DDR por HP0 (`HP0_DDR_LOW` y `HP0_DDR_HIGH`).
-**Nada** debe quedar en *Unassigned*.
+Es el mapa del `kria_bd.bd` del repo, el mismo que sale si haces *Unassign All* y luego *Assign
+All*. Luego botón **Assign All** (o clic derecho → *Assign All*): asigna lo que falta, que son los
+espacios del MCDMA (`axi_mcdma_0/Data_SG` y `Data_S2MM`) hacia la DDR por HP0 (`HP0_DDR_LOW` y
+`HP0_DDR_HIGH`). **Nada** debe quedar en *Unassigned*.
 
-Estas tres direcciones están escritas en el overlay de Linux (paso 6): si cambias alguna, cámbiala
-también allí.
+Las direcciones del MCDMA y de los dos GPIO están escritas en el overlay de Linux (paso 6): si
+cambias alguna, cámbiala también allí. La comprobación de g las imprime.
 
 ---
 
@@ -659,6 +661,7 @@ for {set n 1} {$n <= 8} {incr n} { puts "s2mm_ch${n}_introut -> [get_bd_pins -qu
 foreach d {concat_ovf_lo/dout concat_ovf_hi/dout concat_mcdma_irq/dout ramp_gpio/gpio_io_o} { puts "$d -> [lsort [get_bd_pins -quiet -of_objects [get_bd_nets -quiet -of_objects [get_bd_pins $d]] -filter {DIR == I}]]" }
 foreach c [get_bd_cells {axi_mcdma_0 ramp_gpio ovf_gpio axis_switch_0 axi_mem_intercon axis_ramp_* axis_data_fifo_*}] { foreach p [get_bd_pins -of_objects $c -filter {(TYPE == clk || TYPE == rst) && DIR == I}] { puts "[get_property NAME $c]/[get_property NAME $p] <- [get_bd_pins -quiet -of_objects [get_bd_nets -quiet -of_objects $p] -filter {DIR == O}]" } }
 foreach p {zynq_ultra_ps_e_0/saxihp0_fpd_aclk ps8_0_axi_periph/M02_ACLK ps8_0_axi_periph/M03_ACLK ps8_0_axi_periph/M04_ACLK ps8_0_axi_periph/M02_ARESETN ps8_0_axi_periph/M03_ARESETN ps8_0_axi_periph/M04_ARESETN} { puts "$p <- [get_bd_pins -quiet -of_objects [get_bd_nets -quiet -of_objects [get_bd_pins $p]] -filter {DIR == O}]" }
+foreach s [lsort [get_bd_addr_segs -of_objects [get_bd_addr_spaces zynq_ultra_ps_e_0/Data]]] { puts "[get_property NAME $s] [get_property OFFSET $s] [get_property RANGE $s]" }
 ```
 
 Lo que debe salir:
@@ -690,6 +693,11 @@ axi_mcdma_0/s_axi_aclk <- /clk_wiz_0/clk_out1
 zynq_ultra_ps_e_0/saxihp0_fpd_aclk <- /clk_wiz_0/clk_out1
 ...
 ps8_0_axi_periph/M04_ARESETN <- /proc_sys_reset_1/peripheral_aresetn
+SEG_axi_intc_0_Reg 0x0080000000 0x0000010000
+SEG_axi_mcdma_0_Reg 0x0080010000 0x0000010000
+SEG_ovf_gpio_Reg 0x0080020000 0x0000010000
+SEG_ramp_gpio_Reg 0x0080030000 0x0000010000
+SEG_uf_leds_Reg 0x0080040000 0x0000010000
 ```
 
 Todos los relojes `<- /clk_wiz_0/clk_out1` y todos los resets `<- /proc_sys_reset_1/peripheral_aresetn`
@@ -851,7 +859,7 @@ Lo que salió en mi build (Vivado 2022.2, en el PC, sin KR260):
 | | |
 |---|---|
 | Comprobación del switch | `ARB_ON_TLAST 1`, `ARB_ON_MAX_XFERS 0`, `M00_AXIS_HIGHTDEST 0x7` |
-| Direcciones | MCDMA `0x8010_0000`, `ramp_gpio` `0x8011_0000`, `ovf_gpio` `0x8012_0000` (64K); las del base sin cambios; SG y S2MM ven `HP0_DDR_LOW` (2 GB en 0) y `HP0_DDR_HIGH` (32 GB en `0x8_0000_0000`) |
+| Direcciones | MCDMA `0x8001_0000`, `ovf_gpio` `0x8002_0000`, `ramp_gpio` `0x8003_0000`, `uf_leds` `0x8004_0000` (64K); SG y S2MM ven `HP0_DDR_LOW` (2 GB en 0) y `HP0_DDR_HIGH` (32 GB en `0x8_0000_0000`) |
 | Timing | **WNS +1.074 ns**, WHS +0.010 ns, 0 caminos fallando (con Hog y síntesis global: WNS +1.017, WHS +0.009, 8999 LUT, 12 641 FF) |
 | Recursos | 8831 LUT (7,5 %), 12 655 FF (5,4 %), 2,5 BRAM, **8 URAM** (las 8 FIFO de 2048 van en UltraRAM), 0 DSP |
 | PS en el XSA | HP0 (`SAXIGP2`) 128 bits, HPM0/1_FPD 128 (no usados), HPM0_LPD 32, `IRQ1` activado, `pl_clk0` 99,999 MHz |
@@ -950,13 +958,13 @@ de la placa por sus **etiquetas**:
 | `&amba` → `afi0` (`xlnx,afi-fpga`) | ancho de los puertos AXI PS-PL: HP0 128 bits (`0`), HPM FPD 128 (`0xa00`), **HPM0_LPD 32** (`0x000`), como en el diseño |
 | `&amba` → `clocking0` (`xlnx,fclk`) | `pl_clk0` = reloj **71** del `zynqmp_clk` a **100 MHz** (entrada del `clk_wiz_0`) |
 | `&amba` → `zyxclmm_drm` (`xlnx,zocl`) | el driver de XRT: crea `/dev/dri/renderD128`, de donde el programa pide memoria DMA (CMA) |
-| `&amba` → `mcdma@80100000`, `ramp_gpio@80110000`, `ovf_gpio@80120000` (`generic-uio`, con `reg`) | los registros, que el programa mapea con `mmap()` de `/dev/uioN` |
+| `&amba` → `mcdma@80010000`, `ovf_gpio@80020000`, `ramp_gpio@80030000` (`generic-uio`, con `reg`) | los registros, que el programa mapea con `mmap()` de `/dev/uioN` |
 | `&amba` → `s2mm_ch1..8` (`generic-uio`, `interrupts = <0 104..111 4>`) | una interrupción por canal: `0` = SPI, `104` = 136 − 32, `4` = nivel alto |
 
 - **No hay nodo con el `compatible` del MCDMA** (`xlnx,axi-mcdma-1.00.a`): el `xilinx_dma` del
   kernel lo tomaría y nos pelearíamos por los registros. Tampoco del GPIO. Todo va por UIO.
 - Bajo `amba` en ZynqMP las direcciones tienen **2 celdas** (`#address-cells = <2>`), por eso
-  `reg = <0x0 0x80100000 0x0 0x10000>`.
+  `reg = <0x0 0x80010000 0x0 0x10000>`.
 - **No redefinas `#address-cells`/`#size-cells` en `&fpga_full`**: un overlay no puede cambiar
   esas propiedades de un nodo existente y el kernel rechaza el overlay entero (`OF: overlay:
   ERROR: changing value of #address-cells is not allowed`).

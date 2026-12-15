@@ -3,7 +3,8 @@
 #   8 x axis_ramp -> 8 x AXIS Data FIFO (2048, packet mode) -> AXIS Switch 8:1
 #   -> AXI MCDMA (S2MM only, 8 channels, 64-bit addresses) -> S_AXI_HP0_FPD -> DDR
 # Registers on the existing ps8_0_axi_periph (M_AXI_HPM0_LPD):
-#   0x8010_0000 MCDMA, 0x8011_0000 ramp_gpio (ctrl + overflow 1..4), 0x8012_0000 ovf_gpio (overflow 5..8)
+#   0x8001_0000 MCDMA, 0x8002_0000 ovf_gpio (overflow 5..8), 0x8003_0000 ramp_gpio (ctrl + overflow 1..4);
+#   the base design's uf_leds moves from 0x800A_0000 to 0x8004_0000 (the map of the repo's kria_bd.bd)
 # Interrupts: s2mm_ch1..8 -> pl_ps_irq1[7:0] = GIC 136..143 (pl_ps_irq0 stays for axi_intc).
 # Everything new runs on clk_wiz_0/clk_out1 (100 MHz) with proc_sys_reset_1.
 #
@@ -105,9 +106,10 @@ set_property -dict [list CONFIG.ARB_ON_MAX_XFERS {0} CONFIG.M00_AXIS_HIGHTDEST {
 
 # --- Addresses ----------------------------------------------------------------------------------------
 set data [get_bd_addr_spaces zynq_ultra_ps_e_0/Data]
-assign_bd_address -offset 0x80100000 -range 0x00010000 -target_address_space $data [get_bd_addr_segs axi_mcdma_0/S_AXI_LITE/Reg] -force
-assign_bd_address -offset 0x80110000 -range 0x00010000 -target_address_space $data [get_bd_addr_segs ramp_gpio/S_AXI/Reg] -force
-assign_bd_address -offset 0x80120000 -range 0x00010000 -target_address_space $data [get_bd_addr_segs ovf_gpio/S_AXI/Reg] -force
+assign_bd_address -offset 0x80010000 -range 0x00010000 -target_address_space $data [get_bd_addr_segs axi_mcdma_0/S_AXI_LITE/Reg] -force
+assign_bd_address -offset 0x80020000 -range 0x00010000 -target_address_space $data [get_bd_addr_segs ovf_gpio/S_AXI/Reg] -force
+assign_bd_address -offset 0x80030000 -range 0x00010000 -target_address_space $data [get_bd_addr_segs ramp_gpio/S_AXI/Reg] -force
+set_property offset 0x80040000 [get_bd_addr_segs zynq_ultra_ps_e_0/Data/SEG_uf_leds_Reg]
 assign_bd_address ;# the MCDMA's SG and S2MM spaces -> HP0 (DDR low and high)
 
 validate_bd_design

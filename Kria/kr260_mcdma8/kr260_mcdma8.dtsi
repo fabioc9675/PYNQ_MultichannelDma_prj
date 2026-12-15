@@ -38,17 +38,18 @@
 	};
 
 	/* Registers, mapped by the program with mmap() of /dev/uioN (map0) */
-	mcdma@80100000 {
+	/* Addresses as in the Address Editor of kria_bd (keep both in step) */
+	mcdma@80010000 {
 		compatible = "generic-uio";
-		reg = <0x0 0x80100000 0x0 0x10000>;
+		reg = <0x0 0x80010000 0x0 0x10000>;
 	};
-	ramp_gpio@80110000 {
+	ovf_gpio@80020000 {
 		compatible = "generic-uio";
-		reg = <0x0 0x80110000 0x0 0x10000>;
+		reg = <0x0 0x80020000 0x0 0x10000>;
 	};
-	ovf_gpio@80120000 {
+	ramp_gpio@80030000 {
 		compatible = "generic-uio";
-		reg = <0x0 0x80120000 0x0 0x10000>;
+		reg = <0x0 0x80030000 0x0 0x10000>;
 	};
 
 	/* One interrupt per S2MM channel: pl_ps_irq1[7:0] = GIC 136..143 = SPI 104..111, level high */

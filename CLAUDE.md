@@ -412,7 +412,7 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
       base de Kria del usuario** (`base_design/kria_bd.tcl` + `fan_pinout.xdc`/`uf_leds.xdc`, copias de
       `C:\GitHub\KRIA_Starter_Guide`; las otras `.xdc` nombran puertos que el base no tiene).
       `kr260_mcdma8_add.tcl` añade todo a clk_out1 100 MHz/`proc_sys_reset_1`; registros por el
-      `ps8_0_axi_periph` (HPM0_LPD) en 0x8010/0x8011/0x8012_0000; IRQ → `pl_ps_irq1` = GIC 136..143
+      `ps8_0_axi_periph` (HPM0_LPD) en 0x8001 (MCDMA)/0x8002 (ovf_gpio)/0x8003_0000 (ramp_gpio), uf_leds 0x8004_0000 (mapa del `.bd` del usuario, que hizo Assign All; antes 0x8010..12 y LEDs 0x800A); IRQ → `pl_ps_irq1` = GIC 136..143
       (SPI 104..111). Overlay a mano (`fpga_full`, `afi0`, `clocking0` = clk 71, `zocl`, nodos
       `generic-uio` con `reg` 2 celdas y 8 de IRQ), `uio_bind.sh` (`driver_override`), `shell.json`
       para `xmutil`. C: `mcdma8.c/.h` (UIO `map0` + XRT BO, punteros 64 bits), `ramp_test`,
