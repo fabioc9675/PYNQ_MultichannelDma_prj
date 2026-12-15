@@ -445,6 +445,11 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         ~1940, ~4,7 % perdido → **S2MM ~381 MB/s** (0,953 palabras/ciclo; Z1/Z2 0,885). Última muestra +~67 por canal
         en orden de fin. `stream8` solo lee primera/última palabra de cada paquete (no detecta corrupción en medio);
         propuesto al usuario un modo de verificación completa (anillo = toda la corrida, 32 MB, revisión al final).
+  - [ ] Prueba 4 (`stream8 P coalesce pkts full`, escrito por mí a pedido del usuario): un BD por paquete (+8), sin
+        re-armar, ~34 MB de CMA; al final revisa cada muestra: agujeros (salto tras el que la rampa sigue) y palabras
+        `wrong` (otro canal, no sube, o la siguiente vuelve abajo). Modelo simulado (`scratchpad/kr8/sim8.c`, polling):
+        detecta pérdidas de 60 y de 1 y un bit cambiado (`wrong 1`, 0 agujeros); compilado aarch64 sin warnings.
+        Sin probar en la placa.
   - [x] Paso 4 (reconocimiento) en la KR260 del usuario (`xilinx-kr260-starterkit-20222`, 5.15.36,
         PetaLinux 2022.2): `UIO_PDRV_GENIRQ=m` cargado, `XILINX_DMA=y`, las 5 etiquetas, gcc/make/dtc/
         fpgautil/xmutil, CMA 900 MB. Headers de XRT en **`/usr/include/xrt/xrt/xrt_bo.h`** (vale con

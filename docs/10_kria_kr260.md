@@ -1160,7 +1160,7 @@ Si `phys` sale por encima de `0x1_0000_0000`, perfecto: es para eso el MCDMA de 
 ## 10.7 Etapa 2: las 8 rampas en continuo (`stream8`)
 
 ```
-sudo ./stream8 [periodo] [coalescing] [paquetes]        por defecto: 16 8 2000
+sudo ./stream8 [periodo] [coalescing] [paquetes] [full]   por defecto: 16 8 2000
 ```
 
 - Un **anillo de 128 descriptores por canal** (128 × 2 KB). Cada paquete completo se revisa
@@ -1173,6 +1173,9 @@ sudo ./stream8 [periodo] [coalescing] [paquetes]        por defecto: 16 8 2000
   nivel).
 - **`coalescing` = 0: polling** (un núcleo al 100 %), para comparar.
 - Mide la **CPU del proceso** durante la corrida y cuántas veces durmió.
+- De cada paquete lee **solo la primera y la última muestra** (leer la memoria sin caché es
+  lento). Basta para ver cualquier muestra perdida (la última ≠ primera + 511), pero no una
+  palabra corrupta en medio del paquete. Para eso está el modo **`full`** (prueba 4).
 
 ### Prueba 1 — por defecto (P = 16, coalescing 8)
 
@@ -1225,6 +1228,39 @@ Leer un FAIL:
 | `TUSER jumps` > 0, `dropped` > 0 | paquetes enteros descartados: el PS no re-armó a tiempo (anillo vacío) |
 | `bad` > 0 | status de error o sideband/canal equivocado: revisar el switch (`TDEST`) y el MCDMA |
 | `timeout: no interrupt in 1 s` | no llegan interrupciones: `/proc/interrupts`, `uio_bind.sh`, números SPI del overlay |
+
+### Prueba 4 — revisar cada muestra (`full`)
+
+```bash
+sudo ./stream8 10 8 2000 full
+sudo ./stream8 8 8 2000 full
+```
+
+Con `full` no hay anillo: cada canal tiene **un descriptor por paquete de la corrida** (2000 + 8
+de margen para los paquetes que la rampa termina al pararla) y **no se re-arma nada**. Son
+8 × 2008 × (2 KB + 64 B) ≈ 34 MB de la CMA. Durante la corrida se hace la misma revisión rápida de
+siempre (mismo caudal, misma CPU); al terminar, se leen **las 1 024 000 muestras de cada canal**,
+una por una:
+
+- cada palabra debe llevar el canal en `[31:28]` y la muestra `[27:0]` debe subir de 1 en 1;
+- un salto hacia arriba tras el cual la rampa sigue es un **agujero** (muestras perdidas): se
+  cuentan las muestras, los agujeros, el mayor y dónde empieza el primero (palabra y paquete);
+- una palabra con otro canal, que no sube, o tras la cual la rampa vuelve abajo es una palabra
+  **`wrong`** (corrupta): no cuenta como agujero.
+
+Salida por canal, al final:
+
+```
+full check: every sample of the 2000 packets of each channel
+ch1: 1024000 words, wrong 0, missing samples 0 in 0 holes (largest 0)
+...
+full check took ... us
+```
+
+Predicción: con P = 10, **wrong 0 y missing 0** en los 8 canales (PASS). Con P = 8, **wrong 0** y
+unos 48 000 `missing samples` por canal (los mismos ~4,7 % de la prueba 3), en ~1940 agujeros:
+saber cuántos agujeros hay por paquete y de qué tamaño dice cómo pierde la rampa. La revisión
+tarda del orden de un segundo (8 M lecturas sin caché).
 
 ---
 
@@ -1306,6 +1342,12 @@ palabra corrupta en medio del paquete. La revisión muestra a muestra solo la ha
 
 **Antes de la placa (lo que se probó en el PC):**
 
+- El modo `full` de `stream8`: compilado para aarch64 sin warnings, y probado contra un modelo
+  simulado del DMA en el PC: sin fallas PASS; con 60 muestras perdidas cada 10 paquetes cuenta
+  12 000 en 200 agujeros y el primero en el paquete 9; con 1 perdida, 200 en 200; con un bit
+  cambiado en una palabra en medio de un paquete, `wrong 1` y 0 agujeros (el modo normal da PASS
+  con esa palabra corrupta). **Sin probar en la KR260.**
+
 - El overlay no se pudo compilar en el PC (no hay `dtc` en Windows); se compiló en la placa.
 
 
@@ -1320,3 +1362,4 @@ palabra corrupta en medio del paquete. La revisión muestra a muestra solo la ha
 - [ ] Etapa 1: `ramp_test` PASS (en mi KR260: 4102 µs).
 - [ ] Etapa 2: `stream8` PASS con P = 16; CPU con coalescing 0 / 1 / 8 / 40 (en mi KR260: 100 / 64,7 / 15,6 / 8,7 %).
 - [ ] Prueba 3: periodo mínimo sin pérdidas en la KR260 (en la mía: P = 10 pasa, P = 8 pierde ~4,7 %, S2MM ~381 MB/s).
+- [ ] Prueba 4: `stream8 10 8 2000 full` con wrong 0 y missing 0 en los 8 canales.

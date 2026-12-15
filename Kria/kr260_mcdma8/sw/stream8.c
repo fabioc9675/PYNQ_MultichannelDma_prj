@@ -4,17 +4,21 @@
  * checked (status, sideband, first and last sample, TUSER) and its descriptor
  * goes back to the DMA at once.
  *
- *   sudo ./stream8 [period] [coalesce] [packets]      defaults: 16 8 2000
+ *   sudo ./stream8 [period] [coalesce] [packets] [full]   defaults: 16 8 2000
  *     period    cycles of 10 ns per sample (8 ramps x 400/period MB/s in all)
  *     coalesce  packets per interrupt (1..64): the program sleeps in poll()
  *               on the eight UIO devices s2mm_ch1..8 between interrupts;
  *               0 = no interrupts, polling (one core at 100 %)
  *     packets   packets checked per channel (a multiple of coalesce)
+ *     full      check EVERY sample: each channel gets a descriptor for every
+ *               packet of the run (no ring, nothing re-armed: packets x 2 KB
+ *               x 8 of DMA memory) and all the samples are checked at the end
  */
 #include <poll.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
@@ -24,6 +28,7 @@
 #define RING_BDS 128 /* descriptors (and 2 KB buffers) per channel */
 #define PKT_WORDS 512
 #define DMA_BYTES (8u << 20)
+#define FULL_EXTRA_BDS 8 /* full mode: room for the packets a ramp ends after being stopped */
 
 #define GPIO_DATA 0x00  /* ramp_gpio ch1: ctrl */
 #define GPIO2_DATA 0x08 /* ramp_gpio ch2: overflow of ramps 1..4 (ovf_gpio: 5..8) */
@@ -58,6 +63,8 @@ typedef struct
 static regs_t mcdma, gpio, ovf;
 static chan_t chs[NUM_RAMPS + 1];
 static int run_pkts, period;
+static int ring_bds = RING_BDS; /* descriptors per channel */
+static int full;                /* full mode: no re-arm, every sample checked at the end */
 static uint32_t ramp_mask;
 static int running;
 static double t0, t_end;
@@ -86,8 +93,9 @@ static int drain(int ch)
             c->gaps++; /* samples missing before or inside the packet */
         c->next_sample = last + 1;
 
-        s2mm_rearm(mcdma, ch, &c->ring, i);
-        c->next = (i + 1) % RING_BDS;
+        if (!full)
+            s2mm_rearm(mcdma, ch, &c->ring, i);
+        c->next = (i + 1) % ring_bds;
         n++;
         if (++c->pkts == run_pkts)
         { /* this ramp is done: stop it */
@@ -102,6 +110,51 @@ static int drain(int ch)
     if (n > c->most)
         c->most = n;
     return n;
+}
+
+/* Full mode: every sample of the run of channel ch, in order. Each word must
+   carry the channel in [31:28] and the samples [27:0] must go up by 1. A step
+   of more than 1 is a hole (samples the ramp lost) if the ramp goes on from
+   there (the next word is higher still); if the next word comes back down,
+   that one word is wrong (corrupted), not a hole. Returns the wrong words. */
+static int check_all(int ch, uint32_t *missing, int *holes, uint32_t *largest, long *first_hole)
+{
+    chan_t *c = &chs[ch];
+    uint32_t prev = 0; /* last good sample */
+    long k_prev = -1;  /* and its word */
+    int wrong = 0;
+
+    *missing = 0;
+    *holes = 0;
+    *largest = 0;
+    *first_hole = -1;
+    for (long k = 0; k < (long)run_pkts * PKT_WORDS; k++)
+    {
+        uint32_t w = c->ring.buf[k], v = w & 0x0FFFFFFF; /* uncached: word by word */
+        uint32_t expected = k_prev < 0 ? (uint32_t)k : prev + (uint32_t)(k - k_prev);
+        int last_word = k + 1 == (long)run_pkts * PKT_WORDS;
+
+        if ((w >> 28) != (uint32_t)ch || (k_prev >= 0 && v <= prev) ||
+            (v > expected && !last_word && (c->ring.buf[k + 1] & 0x0FFFFFFF) <= v))
+        {
+            wrong++;
+            continue; /* a wrong word does not move prev */
+        }
+        if (v != expected)
+        {
+            uint32_t hole = v - expected;
+
+            *missing += hole;
+            (*holes)++;
+            if (hole > *largest)
+                *largest = hole;
+            if (*first_hole < 0)
+                *first_hole = k;
+        }
+        prev = v;
+        k_prev = k;
+    }
+    return wrong;
 }
 
 static unsigned overflow_of(int ch)
@@ -124,19 +177,24 @@ int main(int argc, char **argv)
     period = argc > 1 ? atoi(argv[1]) : 16;
     coalesce = argc > 2 ? atoi(argv[2]) : 8;
     run_pkts = argc > 3 ? atoi(argv[3]) : 2000;
-    if (period < 1 || period > 65535 || coalesce < 0 || coalesce > RING_BDS / 2 || run_pkts < 1 || (coalesce > 0 && run_pkts % coalesce != 0))
+    full = argc > 4 && strcmp(argv[4], "full") == 0;
+    if (period < 1 || period > 65535 || coalesce < 0 || coalesce > RING_BDS / 2 || run_pkts < 1 || (full && run_pkts > 20000) || (coalesce > 0 && run_pkts % coalesce != 0) || (argc > 4 && !full))
     {
-        fprintf(stderr, "usage: %s [period 1..65535] [coalesce 0..%d] [packets, a multiple of coalesce]\n",
+        fprintf(stderr, "usage: %s [period 1..65535] [coalesce 0..%d] [packets, a multiple of coalesce; up to 20000 with full] [full]\n",
                 argv[0], RING_BDS / 2);
         return 1;
     }
-    printf("=== KR260 stage 2: %d PL ramps -> S2MM ch1..%d, rings of %d BDs, %s ===\n", NUM_RAMPS,
-           NUM_RAMPS, RING_BDS, coalesce ? "interrupts through UIO" : "polling");
+    if (full)
+        ring_bds = run_pkts + FULL_EXTRA_BDS;
+    printf("=== KR260 stage 2: %d PL ramps -> S2MM ch1..%d, %s of %d BDs, %s ===\n", NUM_RAMPS,
+           NUM_RAMPS, full ? "one BD per packet (full check)" : "rings", ring_bds,
+           coalesce ? "interrupts through UIO" : "polling");
 
     mcdma = uio_map("mcdma", &sz);
     gpio = uio_map("ramp_gpio", &sz);
     ovf = uio_map("ovf_gpio", &sz);
-    if (mcdma == NULL || gpio == NULL || ovf == NULL || dmamem_open(&mem, DMA_BYTES))
+    if (mcdma == NULL || gpio == NULL || ovf == NULL ||
+        dmamem_open(&mem, full ? (size_t)NUM_RAMPS * ring_bds * (sizeof(mcdma_bd_t) + PKT_WORDS * 4) + 4096 : DMA_BYTES))
         return 1;
 
     /* 1. Ramps stopped, MCDMA reset (also clears any interrupt left in SR) */
@@ -167,13 +225,13 @@ int main(int argc, char **argv)
     /* 3. One ring per channel, all its descriptors given to the DMA */
     for (int ch = 1; ch <= NUM_RAMPS; ch++)
     {
-        if (s2mm_ring_init(&chs[ch].ring, &mem, RING_BDS, PKT_WORDS * 4))
+        if (s2mm_ring_init(&chs[ch].ring, &mem, ring_bds, PKT_WORDS * 4))
             return 1;
         s2mm_set_irq(mcdma, ch, coalesce);
-        s2mm_start(mcdma, ch, &chs[ch].ring, RING_BDS - 1);
+        s2mm_start(mcdma, ch, &chs[ch].ring, ring_bds - 1);
     }
     printf("rings at 0x%010llX .. 0x%010llX\n", (unsigned long long)chs[1].ring.bd_phys,
-           (unsigned long long)(chs[NUM_RAMPS].ring.buf_phys + (uint64_t)RING_BDS * PKT_WORDS * 4));
+           (unsigned long long)(chs[NUM_RAMPS].ring.buf_phys + (uint64_t)ring_bds * PKT_WORDS * 4));
     printf("period %d (%d ns per sample, %.0f MB/s in all), %d packets of %d bytes per channel, "
            "coalescing %d: ramps alone %.0f us\n",
            period, period * 10, NUM_RAMPS * 400.0 / period, run_pkts, PKT_WORDS * 4, coalesce,
@@ -257,6 +315,30 @@ int main(int argc, char **argv)
     printf("CPU: %.0f us of %.0f us (%.1f %%), %d wake-ups from poll(), %ld voluntary context switches\n",
            cpu, t_end, 100.0 * cpu / t_end, wakeups, ru1.ru_nvcsw - ru0.ru_nvcsw);
     mcdma_s2mm_print_regs(mcdma, NUM_RAMPS);
+
+    /* 6. Full mode: every sample, now that the run is over */
+    if (full)
+    {
+        double tc = now_us();
+
+        printf("full check: every sample of the %d packets of each channel\n", run_pkts);
+        for (int ch = 1; ch <= NUM_RAMPS; ch++)
+        {
+            uint32_t missing, largest;
+            int holes, wrong;
+            long first_hole;
+
+            wrong = check_all(ch, &missing, &holes, &largest, &first_hole);
+            printf("ch%d: %ld words, wrong %d, missing samples %u in %d holes (largest %u)", ch,
+                   (long)run_pkts * PKT_WORDS, wrong, missing, holes, largest);
+            if (first_hole >= 0)
+                printf(", first hole at word %ld (packet %ld)", first_hole, first_hole / PKT_WORDS);
+            printf("\n");
+            if (wrong || missing)
+                failed++;
+        }
+        printf("full check took %.0f us\n", now_us() - tc);
+    }
 
     for (int ch = 1; ch <= NUM_RAMPS; ch++)
         if (pfd[ch - 1].fd >= 0)
