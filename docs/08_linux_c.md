@@ -973,6 +973,29 @@ PASS 3 de 3 contra el modelo. El modelo detecta estos errores (*mutantes*): no b
 dirección virtual y `next[ch]` sin dar la vuelta al anillo. **No probé** lo que solo hay en la placa:
 que Linux no saque el programa de la CPU más de 5 ms seguidos.
 
+### Resultado en la placa
+
+```
+ch1: 2000/2000 packets, done at 81948 us, bad 0, TUSER jumps 0, gaps 0, last sample 1023999, ramp overflow 0
+ch2: 2000/2000 packets, done at 81936 us, bad 0, TUSER jumps 0, gaps 0, last sample 1023999, ramp overflow 0
+ch3: 2000/2000 packets, done at 81943 us, bad 0, TUSER jumps 0, gaps 0, last sample 1023999, ramp overflow 0
+ch4: 2000/2000 packets, done at 81932 us, bad 0, TUSER jumps 0, gaps 0, last sample 1023999, ramp overflow 0
+total: 8000 packets, 16384000 bytes in 81948 us = 200 MB/s, dropped by S2MM 0
+S2MM: CCR 0x00010101  CSR 0x00000000  CHEN 0x0000000F  ERR 0x00000000  dropped (total) 0
+ch1: CR 0x00010101  SR 0x00010120
+...
+PASS
+```
+
+- **PASS en la primera corrida**: 16 MB, 0 descartados, 0 muestras perdidas. Linux nunca dejó que
+  el DMA alcanzara la cola del anillo.
+- **81 932–81 948 µs**: entre 12 y 28 µs después de que acaban las rampas (81 920). En Vitis, con
+  interrupciones y coalescing 8, fueron 82 000 µs.
+- **`SR 0x00010120`**: el bit 0 (canal *idle*, que en la etapa 1 estaba puesto) ahora está en 0,
+  porque el anillo sigue armado; el bit 5 es `IOC` (`XMCDMA_IRQ_IOC_MASK` = 0x20): el canal marca
+  la interrupción de fin de paquete aunque esté apagada, y nadie la borra. Ya no hay bit 4 (*packet
+  drop*).
+
 ### Experimento F: subir el caudal
 
 Cambia `RAMP_PERIOD` (y `make`):
@@ -993,5 +1016,5 @@ descartados, es que Linux se retrasó más que el anillo; eso no pasaba en Vitis
 - [x] Headers de XRT y `uuid-dev` en la placa.
 - [x] `load_overlay.sh`: el overlay se carga sin Jupyter (`overlay loaded`).
 - [x] Etapa 1: `make` sin warnings, 8/8, `0x8C000800`, TID 1 TDEST 0 TUSER 0..7, gaps 0, **4106 µs**, 1 descartado.
-- [ ] Etapa 2: 4 × 2000/2000, 0 descartados, gaps 0, ~81 920 µs, ~200 MB/s.
+- [x] Etapa 2: 4 × 2000/2000, 0 descartados, gaps 0, **81 932–81 948 µs**, 200 MB/s.
 - [ ] Exp. F: P = 6, 5, 4.

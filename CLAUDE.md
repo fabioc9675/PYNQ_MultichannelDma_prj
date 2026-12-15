@@ -308,14 +308,16 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         1 descartado; BO de XRT en `phys 0x15900000`. Registros idénticos a Vitis/PYNQ. Tropiezos: el
         usuario nombró `mcmda_user.c` y su editor guarda CRLF (el `make` de la placa lo toleró;
         el repo pide LF).
-  - [ ] Etapa 2 escrita (`docs/08` §8.2, 4 cambios: `s2mm_rearm` en la librería, `stream_test.c`,
+  - [x] Etapa 2 (`docs/08` §8.2, 4 cambios: `s2mm_rearm` en la librería, `stream_test.c`,
         Makefile con dos programas): 4 rampas P = 8, 2000 paquetes/canal, anillo de 128 BDs por canal
         (5,2 ms de margen frente a Linux), **polling** (un núcleo al 100 %). Re-armar = borrar
         `STATUS`/sideband y mover `TAILDESC` (física) a ese BD; `CURDESC` no se toca. Modelo simulado
         ampliado (BD con `Cmplt` → error; idle se reanuda al mover `TAILDESC`; `TAILDESC` decidido al
         leer el BD, antes de escribir `Cmplt`: si no, el modelo tenía una carrera que no existe en el
         HW). PASS 3/3; mutantes detectados: sin borrar STATUS, sin re-armar, `TAILDESC` virtual,
-        `next` sin vuelta. Predicción: ~81 920 µs, 200 MB/s, 0 descartados. Exp. F: P = 6/5/4.
+        `next` sin vuelta. **Placa: PASS** a la primera, 16 MB, 0 descartados, gaps 0, 81 932–81 948 µs
+        (Vitis 82 000), 200 MB/s. SR por canal `0x00010120`: bit 0 = idle del canal (ahora 0, anillo
+        armado), bit 5 = IOC (0x20) marcado aunque la IRQ esté apagada. Siguiente: exp. F (P = 6/5/4).
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
       Vitis no sirve tal cual: guarda punteros de CPU en NXTDESC). Primero en el Linux de PYNQ
