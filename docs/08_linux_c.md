@@ -1017,4 +1017,22 @@ descartados, es que Linux se retrasó más que el anillo; eso no pasaba en Vitis
 - [x] `load_overlay.sh`: el overlay se carga sin Jupyter (`overlay loaded`).
 - [x] Etapa 1: `make` sin warnings, 8/8, `0x8C000800`, TID 1 TDEST 0 TUSER 0..7, gaps 0, **4106 µs**, 1 descartado.
 - [x] Etapa 2: 4 × 2000/2000, 0 descartados, gaps 0, **81 932–81 948 µs**, 200 MB/s.
-- [ ] Exp. F: P = 6, 5, 4.
+- [x] Exp. F: P = 6 y 5 PASS; P = 4 FAIL previsto (355 MB/s, ~11 % de muestras perdidas, 0 descartados).
+
+### Resultado del experimento F
+
+| Periodo | Tiempo (último canal) | Caudal | Resultado |
+|---|---|---|---|
+| 6 | 61 470 µs (rampas 61 440) | 267 MB/s | PASS |
+| 5 | 51 228 µs (rampas 51 200) | 320 MB/s | PASS |
+| 4 | 46 111 µs (rampas 40 960) | **355 MB/s** | FAIL: `gaps` 1970–1977, `overflow` 255, **0 `TUSER jumps`, 0 descartados** |
+
+- Con P = 4, el caudal es el del S2MM (355 MB/s; 354 en el exp. D de Vitis). Las rampas pierden
+  muestras **dentro** de los paquetes: última muestra 1 150 163 en vez de 1 023 999, o sea
+  126 164 perdidas de 1 150 164 (**11,0 %**, ≈ 1 − 355/400). Los ~25 primeros paquetes salen limpios
+  mientras se llena la FIFO de 2048.
+- Las cuatro últimas muestras van de **144 en 144** (1 150 163 / 307 / 451 / 595), como en la celda
+  7 del notebook: el último paquete de cada canal llega un turno del switch después.
+- **0 descartados y 0 saltos de `TUSER`, incluso con un paquete cada ~5,8 µs**: el polling desde
+  Linux sigue el ritmo del DMA. El límite es el hardware, no el programa.
+

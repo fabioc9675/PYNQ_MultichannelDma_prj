@@ -317,7 +317,12 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         HW). PASS 3/3; mutantes detectados: sin borrar STATUS, sin re-armar, `TAILDESC` virtual,
         `next` sin vuelta. **Placa: PASS** a la primera, 16 MB, 0 descartados, gaps 0, 81 932–81 948 µs
         (Vitis 82 000), 200 MB/s. SR por canal `0x00010120`: bit 0 = idle del canal (ahora 0, anillo
-        armado), bit 5 = IOC (0x20) marcado aunque la IRQ esté apagada. Siguiente: exp. F (P = 6/5/4).
+        armado), bit 5 = IOC (0x20) marcado aunque la IRQ esté apagada.
+    - [x] Exp. F: P = 6 → 61 470 µs PASS; P = 5 → 51 228 µs PASS; P = 4 → FAIL previsto: **355 MB/s**
+          (Vitis 354), 11,0 % de muestras perdidas dentro de los paquetes, `gaps` ~1975/2000, últimas
+          muestras +144 por canal (como la celda 7 PYNQ), **0 descartados y 0 saltos de TUSER**: el
+          polling en Linux sigue al DMA incluso con un paquete cada ~5,8 µs. **Parte PYNQ de la
+          iteración 3 cerrada.** Siguiente: PetaLinux (falta saber versión, proyecto y XSA de la SD).
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
       Vitis no sirve tal cual: guarda punteros de CPU en NXTDESC). Primero en el Linux de PYNQ
