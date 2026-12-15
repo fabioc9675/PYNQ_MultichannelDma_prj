@@ -7,8 +7,11 @@ Es la continuación de [PYNQ_DmaScatterGatter_prj](https://github.com/fabioc9675
 mismo flujo, mismas herramientas, ahora con 4 canales TX y 4 canales RX que comparten un stream
 y se distinguen por `TDEST`.
 
-- **Iteración 1:** aplicación bare-metal en **Vitis 2022.2**.
-- **Iteración 2:** el mismo bitstream controlado desde **PYNQ** (Python, Jupyter).
+- **Iteración 1:** loopback con 4 canales (`MM2S → FIFO → S2MM`), controlado primero desde una
+  aplicación bare-metal en **Vitis 2022.2** y después desde **PYNQ** (Python, Jupyter).
+- **Iteración 2:** 4 generadores de rampa en el PL → S2MM → PS: datos que nacen en la FPGA.
+- **Iteración 3:** el MCDMA desde **C en Linux** (espacio de usuario, sin driver del kernel):
+  primero en el Linux de PYNQ y después en **PetaLinux** con UIO.
 
 El proyecto de Vivado se versiona con [Hog](https://hog.readthedocs.io) (CERN), incluido como submódulo.
 
@@ -48,15 +51,17 @@ se regenera siempre desde `Top/` y `BD/`).
 
 ```
 Hog/                 Submódulo Hog (CERN), fijado a v10.58.0
-Top/mcdma/           Definición del proyecto para Hog
+Top/mcdma/           Proyecto Hog de la iteración 1 (loopback)
   hog.conf           Part, board, propiedades de síntesis/implementación
   list/*.src         Lista de fuentes que Hog añade al proyecto
   post-bitstream.tcl Copia el XSA a Products/
+Top/mcdma_ramp/      Proyecto Hog de la iteración 2 (rampas en el PL)
 BD/                  Block design (.bd y wrapper VHDL versionados)
 boards/              Board files PYNQ-Z2 (para no depender de la instalación)
 tcl/vivado_init.tcl  Registra boards/ en el Vivado que lanza hog.sh
 hog.sh               Ejecuta Hog con Vivado 2022.2 (Git Bash)
-src/                 HDL propio (VHDL)
+src/                 HDL propio (VHDL): axis_ramp.vhd
+sim/                 Testbench de axis_ramp y su script (xsim)
 Vitis/               Workspace Vitis: platform.tcl, app.tcl, run.tcl
 PYNQ/                get_overlay.sh (extrae .bit + .hwh del XSA) y el notebook
 docs/                Guía paso a paso
@@ -69,5 +74,11 @@ Carpetas generadas (ignoradas): `Projects/`, `bin/`, `Products/`, `Vitis/mcdma_p
 1. [Teoría: AXI MCDMA](docs/00_teoria_mcdma.md)
 2. [Entorno y flujo con Hog](docs/01_entorno_hog.md)
 3. [Block design (lo haces tú)](docs/02_block_design.md)
-4. Aplicación Vitis bare-metal — *próximamente* ([Vitis/README.md](Vitis/README.md))
-5. PYNQ — *próximamente*
+4. [Aplicación Vitis bare-metal por etapas](docs/03_vitis_baremetal.md) ([Vitis/README.md](Vitis/README.md))
+5. [PYNQ: el mismo MCDMA desde Python](docs/04_pynq.md)
+6. [Iteración 2: rampas en el PL → S2MM (hardware)](docs/05_rampas_pl.md)
+7. [Iteración 2 en Vitis: las rampas llegan a la DDR](docs/06_vitis_rampas.md)
+8. [Iteración 2 en PYNQ: las rampas en Python, con gráficas](docs/07_pynq_rampas.md)
+9. [Iteración 3: el MCDMA desde C en Linux, sin driver](docs/08_linux_c.md)
+10. [Iteración 3 en PetaLinux: UIO, sin reconstruir la imagen](docs/09_petalinux.md)
+11. [KR260: 8 rampas → MCDMA → PetaLinux](docs/10_kria_kr260.md)

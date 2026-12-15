@@ -1,0 +1,7 @@
+proj/
+out/
+.Xil/
+*.log
+*.jou
+*.dtbo
+*.bit.bin

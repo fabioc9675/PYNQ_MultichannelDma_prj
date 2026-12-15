@@ -3,15 +3,25 @@
 # "Run As > Launch Hardware"). Board in JTAG boot mode, USB connected.
 #
 # Usage (Git Bash, from this Vitis/ folder, after building the app):
-#   xsct.bat run.tcl
+#   xsct.bat run.tcl          # iteration 1: mcdma_app
+#   xsct.bat run.tcl ramp     # iteration 2: ramp_app
 #
 # The program output goes to the board UART (115200 8N1): open a serial
 # terminal on the board COM port BEFORE running this script.
 
-set hw  [file normalize mcdma_platform/export/mcdma_platform/hw]
-set xsa $hw/mcdma_bd_wrapper.xsa
+set which [expr {$argc > 0 ? [lindex $argv 0] : "mcdma"}]
+switch -- $which {
+  mcdma   { set platform mcdma_platform;      set app mcdma_app; set proj mcdma }
+  ramp    { set platform mcdma_ramp_platform; set app ramp_app;  set proj mcdma_ramp }
+  default { error "Unknown design '$which': use mcdma (default) or ramp" }
+}
+
+# $platform/hw is filled by "platform create" (XSA, bitstream, ps7_init);
+# export/$platform/hw may be incomplete if "platform generate" failed.
+set hw  [file normalize $platform/hw]
+set xsa $hw/${proj}_bd_wrapper.xsa
 set bit [lindex [glob -nocomplain $hw/*.bit] 0]
-set elf [file normalize mcdma_app/Debug/mcdma_app.elf]
+set elf [file normalize $app/Debug/$app.elf]
 
 foreach f [list $xsa $bit $elf $hw/ps7_init.tcl] {
   if {$f eq "" || ![file exists $f]} {

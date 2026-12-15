@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="ASCII"?>
+<sdkproject:SdkProject xmi:version="2.0" xmlns:xmi="http://www.omg.org/XMI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:sdkproject="http://www.xilinx.com/sdkproject" name="ramp_app" location="C:/GitHub/PYNQ_MultichannelDma_prj/Vitis/ramp_app" platform="C:/GitHub/PYNQ_MultichannelDma_prj/Vitis/mcdma_ramp_platform/export/mcdma_ramp_platform/mcdma_ramp_platform.xpfm" platformUID="vendor:lib:mcdma_ramp_bd:1.0(custom)" systemProject="ramp_app_system" sysConfig="mcdma_ramp_platform" runtime="C/C++" cpu="standalone_domain" cpuInstance="ps7_cortexa9_0" os="standalone" mssSignature="0d4e0d05b6b201981ca502bd7622be9e">
+  <configuration name="Debug" id="xilinx.gnu.armv7.exe.debug.1440408897" dirty="true">
+    <configBuildOptions xsi:type="sdkproject:SdkOptions"/>
+    <lastBuildOptions xsi:type="sdkproject:SdkOptions"/>
+  </configuration>
+  <configuration name="Release" id="xilinx.gnu.armv7.exe.release.833694364" dirty="true">
+    <configBuildOptions xsi:type="sdkproject:SdkOptions"/>
+  </configuration>
+  <template appTemplateName="empty_application"/>
+</sdkproject:SdkProject>

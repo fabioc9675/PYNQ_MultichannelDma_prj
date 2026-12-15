@@ -35,7 +35,8 @@ Lo que distingue a qué canal pertenece cada paquete es la señal **`TDEST`** de
           canal TX 4 ─┘   (un paquete a la vez)           └─► canal RX 4
 ```
 
-- **MM2S:** el MCDMA marca cada paquete que sale con el `TDEST` del canal que lo envió.
+- **MM2S:** el MCDMA marca cada paquete que sale con el `TDEST` del canal que lo envió, contando
+  desde 0: canal 1 → `TDEST` 0, …, canal 4 → `TDEST` 3 (confirmado en la placa en la etapa 1 de Vitis).
 - **S2MM:** el MCDMA mira el `TDEST` de cada paquete que entra y lo escribe con los descriptores
   del canal correspondiente.
 
@@ -144,3 +145,8 @@ Cada canal TX envía sus propios paquetes con un patrón que identifica al canal
 cada paquete llega al canal RX con el mismo número y que el `TDEST` guardado en el descriptor RX
 coincide. Luego experimentamos con el scheduler, con canales de distinta carga y con
 interrupciones por canal.
+
+Iteración 2: **datos generados en el PL**. Cambiamos el lado TX por 4 generadores de rampa en
+VHDL (uno por canal, cada uno con su `TDEST`) que entran por un AXIS Interconnect/Switch 4:1 que
+arbitra por `TLAST` hacia `S_AXIS_S2MM`. Es el caso real de un ADC multicanal: el PS solo recibe.
+El software de RX de la iteración 1 se reutiliza tal cual.

@@ -1,0 +1,2 @@
+# The .bit is already inside the XSA; keep only what bootgen needs and makes
+*.bit

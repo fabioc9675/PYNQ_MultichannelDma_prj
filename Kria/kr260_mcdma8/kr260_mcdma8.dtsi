@@ -1,0 +1,64 @@
+/*
+ * kr260_mcdma8.dtsi - Device tree overlay for the KR260 design with 8 ramps.
+ * Compile:  dtc -@ -I dts -O dtb -o kr260_mcdma8.dtbo kr260_mcdma8.dtsi
+ * No node with the MCDMA or GPIO compatibles: the kernel's xilinx_dma would
+ * take the MCDMA. Everything goes through UIO (generic-uio) and XRT (zocl).
+ */
+/dts-v1/;
+/plugin/;
+
+/* Program the PL with this file from /lib/firmware; reset lines of the PL */
+&fpga_full {
+	firmware-name = "kr260_mcdma8.bit.bin";
+	resets = <&zynqmp_reset 116>, <&zynqmp_reset 117>, <&zynqmp_reset 118>, <&zynqmp_reset 119>;
+};
+
+&amba {
+	/* Width of the PS-PL AXI ports, as in the design:
+	   HP0 (and all HP/HPC) 128 bits, HPM0/1_FPD 128 bits (0xa00), HPM0_LPD 32 bits (0x000) */
+	afi0: afi0 {
+		compatible = "xlnx,afi-fpga";
+		config-afi = <0 0>, <1 0>, <2 0>, <3 0>, <4 0>, <5 0>, <6 0>, <7 0>, <8 0>, <9 0>,
+			     <10 0>, <11 0>, <12 0>, <13 0>, <14 0xa00>, <15 0x000>;
+	};
+
+	/* pl_clk0 (clock 71 of the ZynqMP clock controller) at 100 MHz: input of clk_wiz_0 */
+	clocking0: clocking0 {
+		compatible = "xlnx,fclk";
+		#clock-cells = <0>;
+		clocks = <&zynqmp_clk 71>;
+		clock-output-names = "fabric_clk";
+		assigned-clocks = <&zynqmp_clk 71>;
+		assigned-clock-rates = <100000000>;
+	};
+
+	/* XRT's zocl: /dev/dri/renderD128, for DMA memory from the CMA */
+	zyxclmm_drm {
+		compatible = "xlnx,zocl";
+	};
+
+	/* Registers, mapped by the program with mmap() of /dev/uioN (map0) */
+	/* Addresses as in the Address Editor of kria_bd (keep both in step) */
+	mcdma@80010000 {
+		compatible = "generic-uio";
+		reg = <0x0 0x80010000 0x0 0x10000>;
+	};
+	ovf_gpio@80020000 {
+		compatible = "generic-uio";
+		reg = <0x0 0x80020000 0x0 0x10000>;
+	};
+	ramp_gpio@80030000 {
+		compatible = "generic-uio";
+		reg = <0x0 0x80030000 0x0 0x10000>;
+	};
+
+	/* One interrupt per S2MM channel: pl_ps_irq1[7:0] = GIC 136..143 = SPI 104..111, level high */
+	s2mm_ch1 { compatible = "generic-uio"; interrupt-parent = <&gic>; interrupts = <0 104 4>; };
+	s2mm_ch2 { compatible = "generic-uio"; interrupt-parent = <&gic>; interrupts = <0 105 4>; };
+	s2mm_ch3 { compatible = "generic-uio"; interrupt-parent = <&gic>; interrupts = <0 106 4>; };
+	s2mm_ch4 { compatible = "generic-uio"; interrupt-parent = <&gic>; interrupts = <0 107 4>; };
+	s2mm_ch5 { compatible = "generic-uio"; interrupt-parent = <&gic>; interrupts = <0 108 4>; };
+	s2mm_ch6 { compatible = "generic-uio"; interrupt-parent = <&gic>; interrupts = <0 109 4>; };
+	s2mm_ch7 { compatible = "generic-uio"; interrupt-parent = <&gic>; interrupts = <0 110 4>; };
+	s2mm_ch8 { compatible = "generic-uio"; interrupt-parent = <&gic>; interrupts = <0 111 4>; };
+};
