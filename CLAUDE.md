@@ -434,7 +434,10 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         esperados. `xmutil unloadapp` + `loadapp kr260_mcdma8` OK, `zocl` autocargado (`renderD128`),
         `uio_bind.sh` → uio4 mcdma, uio5 ovf, uio6 ramp, uio7..14 s2mm_ch1..8; GIC 136..143 Level. `make` sin
         warnings. `ramp_test`: 8/8, `0x8C000800`, TUSER 0..7, gaps 0, **4102 µs**, 1 descartado, CMA de XRT en
-        `phys 0x3FA00000`. Siguiente: `stream8`.
+        `phys 0x3FA00000`.
+  - [x] Etapa 2 prueba 1 (`stream8`, P 16, coalescing 8): **PASS**, 8 × 2000, 200 MB/s, fin 163 876–163 983 µs,
+        250 IRQs/canal (kernel +250 exactas, CPU0), **CPU 15,6 %** (predije < 20 %; Z1 con 4 canales 27,5 %),
+        500 despertares / 250 sueños, SR `[23:16]` 6–7 (1–2 paquetes tras parar, en el anillo). Siguiente: pruebas 2 y 3.
   - [x] Paso 4 (reconocimiento) en la KR260 del usuario (`xilinx-kr260-starterkit-20222`, 5.15.36,
         PetaLinux 2022.2): `UIO_PDRV_GENIRQ=m` cargado, `XILINX_DMA=y`, las 5 etiquetas, gcc/make/dtc/
         fpgautil/xmutil, CMA 900 MB. Headers de XRT en **`/usr/include/xrt/xrt/xrt_bo.h`** (vale con

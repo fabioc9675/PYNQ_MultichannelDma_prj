@@ -1275,9 +1275,16 @@ bitstream de Hog `kr260_mcdma8-v0.0.1-87BA9FE`, síntesis global):
 - Etapa 1 (`ramp_test`): **PASS**, igual a la predicción; 4102 µs, memoria de XRT en
   `phys 0x3FA00000` (`xrtBOAlloc` sin `xclbin` funciona).
 
+- Etapa 2, prueba 1 (`stream8`, P = 16, coalescing 8): **PASS**, 8 × 2000/2000 sin errores,
+  200 MB/s, fin entre 163 876 y 163 983 µs (rampas solas 163 840), **250 interrupciones por
+  canal** (`/proc/interrupts` +250 exactas, todas en CPU0), hasta 8–9 paquetes por interrupción,
+  **CPU 15,6 %** (500 despertares, 250 sueños), `CR 0x000801A1`, `SR 0x00060100`/`0x00070100`
+  (`[23:16]` = cuenta atrás: 1 o 2 paquetes completados tras el último, en el anillo, sin
+  interrupción porque no llegan a 8).
+
 **Aún no probado en la KR260:**
 
-- La etapa 2 (`stream8`) y la prueba 3: sus salidas son **predicciones**.
+- Las pruebas 2 y 3 de la etapa 2: sus salidas son **predicciones**.
 
 **Antes de la placa (lo que se probó en el PC):**
 
@@ -1293,5 +1300,5 @@ bitstream de Hog `kr260_mcdma8-v0.0.1-87BA9FE`, síntesis global):
 - [ ] Pasos 5–8: `kr260_mcdma8.bit.bin`, archivos copiados a la placa y `kr260_mcdma8.dtbo` compilado en ella.
 - [ ] Paso 9–10: overlay aplicado, 11 dispositivos UIO, 8 interrupciones en `/proc/interrupts`.
 - [ ] Etapa 1: `ramp_test` PASS (en mi KR260: 4102 µs).
-- [ ] Etapa 2: `stream8` PASS con P = 16; CPU con coalescing 0 / 1 / 8 / 40.
+- [ ] Etapa 2: `stream8` PASS con P = 16 (en mi KR260: CPU 15,6 % con coalescing 8); CPU con coalescing 0 / 1 / 40.
 - [ ] Prueba 3: periodo mínimo sin pérdidas en la KR260.
