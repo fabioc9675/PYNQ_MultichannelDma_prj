@@ -328,6 +328,13 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
         casa (PYNQ-Z1, Vivado en `D:\Xilinx`); no recuerda la versión de PetaLinux de su SD. Con la
         salida se decide: SD tal cual (`/dev/mem` + `fpgautil` + capa `petalinux_mem.c`) o proyecto
         nuevo desde nuestro XSA (u-dma-buf como receta, `system-user.dtsi`, UIO para GIC 61..64).
+    - [x] Reconocimiento A (SD de la Z1 en el PC de casa, unidad `F:`; Windows la marca "Full Repair
+          Needed": no repararla): **PetaLinux 2022.2** (kernel 5.15.36 `zynq-generic`), p1 FAT 2 GB +
+          p2 ext4 4 GB (`root=/dev/mmcblk0p2`), `BOOT.BIN` 1,06 MB sin bitstream, FPGA Manager
+          (`fpga-full`), sin `reserved-memory` ni `cma=`. `pl.dtbo` de **otro diseño** (2 AXI DMA en
+          0x40400000/0x40410000, `RegisterControl_leds` en 0x43C00000, `zocl`, firmware
+          `hardware_wrapper.bit.bin`). Sin WSL ni VM en ese PC (bloque B no se puede). Camino probable:
+          SD tal cual + `fpgautil` con nuestro bitstream y un `.dtbo` propio. Falta el bloque C (placa).
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
       Vitis no sirve tal cual: guarda punteros de CPU en NXTDESC). Primero en el Linux de PYNQ

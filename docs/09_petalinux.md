@@ -33,6 +33,24 @@ Qué busco: si hay `BOOT.BIN`, `image.ub` y `boot.scr` (PetaLinux típico); la v
 kernel y de PetaLinux; y si `BOOT.BIN` ya trae un bitstream (lo dirá el tamaño: con bitstream de la
 Z2 pasa de ~2 MB).
 
+#### Resultado A (SD de la PYNQ-Z1, leída en el PC de casa)
+
+| Dato | Valor | Qué significa |
+|---|---|---|
+| Archivos | `BOOT.BIN` 1,06 MB, `image.ub` 4,5 MB, `boot.scr` | PetaLinux típico. `BOOT.BIN` **sin bitstream** (uno de la Z1 ocupa ~4 MB) |
+| Particiones | p1 FAT32 2 GB (`F:`), p2 ext4 4 GB | `bootargs`: `root=/dev/mmcblk0p2 rw rootwait`, consola `ttyPS0,115200` |
+| Kernel | `PetaLinux/5.15.36` (`zynq-generic`) | **PetaLinux 2022.2**, la misma versión que Vivado/Vitis |
+| Device tree | región `fpga-full`, sin `reserved-memory`, sin `cma=` | Hecha con **FPGA Manager**; la CMA es la de defecto del kernel |
+| `pl.dtbo` en `image.ub` | `hardware_wrapper.bit.bin`; 2 AXI DMA (`0x40400000`, `0x40410000`), `RegisterControl_leds` en `0x43C00000`, **`zocl`** | Es de **otro diseño**. Trae el driver de XRT: puede que `pynq_mem.c` sirva casi tal cual |
+
+En el PC de casa no hay WSL ni máquina virtual, así que no hay herramientas de PetaLinux (bloque B
+sin hacer). El camino probable es **la SD tal cual**: cargar nuestro bitstream con `fpgautil`
+junto a un `.dtbo` propio (MCDMA, GPIO, `zocl` y, más adelante, UIO para las interrupciones). Lo
+confirma el bloque C.
+
+Para leer el device tree de `image.ub` en el PC sin herramientas de Linux sirve un script corto de
+Python que busca los blobs FDT (`d00dfeed`) dentro del FIT y recorre sus nodos.
+
 ### B. El proyecto y las herramientas, en el PC de casa
 
 PetaLinux solo corre en Linux (una máquina virtual o WSL con Ubuntu). En esa terminal:
@@ -78,6 +96,10 @@ ls /proc/device-tree/amba_pl* 2>/dev/null
 lsmod
 zcat /proc/config.gz 2>/dev/null | grep -E "STRICT_DEVMEM|CONFIG_DEVMEM|UIO|CMA=|CMA_SIZE|DMABUF_HEAPS|XILINX_DMA|FPGA_MGR|OF_OVERLAY"
 dmesg | grep -iE "cma|uio|fpga|dma" | head -30
+ls /lib/firmware /lib/firmware/xilinx 2>&1
+which xbutil dfx-mgr-client 2>&1
+ls /usr/lib/libxrt* /usr/include/xrt 2>&1 | head
+ls /dev/dri 2>&1
 ```
 
 Qué busco, línea por línea:
@@ -107,6 +129,6 @@ Qué busco, línea por línea:
 ## Checklist
 
 - [x] Librería probada en PYNQ (`docs/08`: etapa 1, etapa 2 y exp. F).
-- [ ] Reconocimiento A (SD desde el PC).
-- [ ] Reconocimiento B (proyecto y herramientas de PetaLinux).
+- [x] Reconocimiento A (SD desde el PC): PetaLinux 2022.2, FPGA Manager, `pl.dtbo` de otro diseño con `zocl`.
+- [ ] Reconocimiento B (proyecto y herramientas de PetaLinux): en el PC de casa no hay WSL ni VM.
 - [ ] Reconocimiento C (placa arrancada con PetaLinux).
