@@ -379,6 +379,17 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
     - [x] Etapa 2 PetaLinux: `stream_test` sin cambios, PASS: 4 × 2000, 0 descartados, gaps 0,
           81 932–81 949 µs (PYNQ-C 81 948, Vitis 82 000), 200 MB/s, SR 0x00010120, anillos en
           0x1F100000–0x1F1C8000. Siguiente: UIO para las IRQ (GIC 61..64) en lugar del polling.
+    - [ ] Etapa 3 PetaLinux escrita (`docs/09` §9.2, tutorial): fragmento 3 del overlay con
+          `s2mm_ch1..4` `generic-uio`, `interrupts = <0 29..32 4>` (SPI = GIC − 32, nivel alto,
+          `&intc`, 3 celdas), sin `reg`; `uio_pdrv_genirq` recargado con `of_id=generic-uio` (no
+          persiste; su parámetro no sale en sysfs); `irq_test.c` (copia de `stream_test` + 8 cambios
+          y bits CR/SR en `mcdma_user.h`): `poll()` en los 4 `/dev/uioN` (buscados por nombre),
+          `read`, borrar `SR` **antes** de recorrer el anillo, `write` 1 para rehabilitar; `uio_enable`
+          al empezar (una corrida anterior puede dejarla apagada); `COALESCE` 8 con `#error` si no
+          divide 2000. Mide CPU (`CLOCK_PROCESS_CPUTIME_ID`) y wake-ups. Predicción: PASS, 250 IRQs
+          por canal, CPU 20–40 % (poca confianza), `CR 0x000801A1`. Exp. G: COALESCE 1/8/40.
+          Probado: compila y enlaza sin warnings con `arm-linux-gnueabihf-gcc` de Vitis; sin modelo
+          simulado de UIO; el `.dtsi` no se compiló.
           **Contraseñas** (ssh/sudo): las escribe el usuario, nunca Claude.
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
