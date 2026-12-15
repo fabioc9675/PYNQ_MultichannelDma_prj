@@ -303,10 +303,11 @@ Cómo se hace cada cosa en la GUI:
 - **Conectar**: arrastra de un pin a otro. Las **interfaces** (un pin con `+`, como `S_AXIS` o
   `M_AXI_S2MM`) se conectan de interfaz a interfaz: una sola línea lleva todas sus señales.
 - **No uses *Run Connection Automation* ni *Run Block Automation*** en esta parte: elige el reloj
-  de 200 MHz y crea bloques que no queremos (abajo se explica por qué).
+  `clk_out2` (200 MHz) y crea bloques que no queremos (abajo se explica por qué).
 
-En las tablas, "**100 MHz**" quiere decir `clk_wiz_0/clk_out1` y "**rst 100**" quiere decir
-`proc_sys_reset_1/peripheral_aresetn`. Los dos ya existen en el diseño base.
+Todo lo nuevo va al reloj **`clk_wiz_0/clk_out1`** (100 MHz) y a su reset
+**`proc_sys_reset_1/peripheral_aresetn`**; **nunca** a `clk_out2` (200 MHz) ni a
+`proc_sys_reset_2`. Los dos ya existen en el diseño base.
 
 ---
 
@@ -324,7 +325,7 @@ Aparecen tres pines nuevos. Conecta ahora solo el reloj:
 
 | Pin | Se conecta a |
 |---|---|
-| `saxihp0_fpd_aclk` | 100 MHz |
+| `saxihp0_fpd_aclk` | `clk_wiz_0/clk_out1` |
 | `S_AXI_HP0_FPD` | (c.11, `axi_mem_intercon/M00_AXI`) |
 | `pl_ps_irq1[7:0]` | (c.10, `concat_mcdma_irq/dout`) |
 
@@ -342,9 +343,9 @@ Aparecen tres pines nuevos. Conecta ahora solo el reloj:
 
 | Pin | Se conecta a |
 |---|---|
-| `s_axi_lite_aclk` | 100 MHz |
-| `s_axi_aclk` | 100 MHz |
-| `axi_resetn` | rst 100 |
+| `s_axi_lite_aclk` | `clk_wiz_0/clk_out1` |
+| `s_axi_aclk` | `clk_wiz_0/clk_out1` |
+| `axi_resetn` | `proc_sys_reset_1/peripheral_aresetn` |
 | `S_AXI_LITE` | (c.9, `ps8_0_axi_periph/M02_AXI`) |
 | `S_AXIS_S2MM` | (c.8, `axis_switch_0/M00_AXIS`) |
 | `M_AXI_S2MM` | (c.11, `axi_mem_intercon/S00_AXI`) |
@@ -370,8 +371,8 @@ Pestaña *IP Configuration*:
 
 | Pin | Se conecta a |
 |---|---|
-| `s_axi_aclk` | 100 MHz |
-| `s_axi_aresetn` | rst 100 |
+| `s_axi_aclk` | `clk_wiz_0/clk_out1` |
+| `s_axi_aresetn` | `proc_sys_reset_1/peripheral_aresetn` |
 | `S_AXI` | (c.9, `ps8_0_axi_periph/M03_AXI`) |
 | `gpio_io_o[31:0]` (salida del canal 1) | `ctrl` de **las 8 rampas** (c.6): un solo cable a los 8 pines |
 | `gpio2_io_i[31:0]` (entrada del canal 2) | (c.5, `concat_ovf_lo/dout`) |
@@ -388,8 +389,8 @@ canal (*Enable Dual Channel* desactivado).
 
 | Pin | Se conecta a |
 |---|---|
-| `s_axi_aclk` | 100 MHz |
-| `s_axi_aresetn` | rst 100 |
+| `s_axi_aclk` | `clk_wiz_0/clk_out1` |
+| `s_axi_aresetn` | `proc_sys_reset_1/peripheral_aresetn` |
 | `S_AXI` | (c.9, `ps8_0_axi_periph/M04_AXI`) |
 | `gpio_io_i[31:0]` (despliega `GPIO`) | (c.5, `concat_ovf_hi/dout`) |
 
@@ -435,7 +436,7 @@ Añade una, configúrala y cópiala (Ctrl+C, Ctrl+V) para las demás; luego reno
 | `axis_ramp_6` | **7** | `axis_data_fifo_6/S_AXIS` | `concat_ovf_hi/In2` |
 | `axis_ramp_7` | **8** | `axis_data_fifo_7/S_AXIS` | `concat_ovf_hi/In3` |
 
-En **todas**: `aclk` ← 100 MHz, `aresetn` ← rst 100, `ctrl[31:0]` ← `ramp_gpio/gpio_io_o`.
+En **todas**: `aclk` ← `clk_wiz_0/clk_out1`, `aresetn` ← `proc_sys_reset_1/peripheral_aresetn`, `ctrl[31:0]` ← `ramp_gpio/gpio_io_o`.
 
 `CHANNEL` es lo que pone el número de canal en los datos, `TDEST` = `CHANNEL − 1` (el canal del
 MCDMA) y el bit de *enable* de `ctrl`. Si dos rampas tienen el mismo `CHANNEL`, sus paquetes acaban
@@ -458,7 +459,7 @@ en el mismo canal y el otro no recibe nada.
 | … | … | … |
 | `axis_data_fifo_7` | `axis_ramp_7/m_axis` | `axis_switch_0/S07_AXIS` |
 
-En **todas**: `s_axis_aclk` ← 100 MHz, `s_axis_aresetn` ← rst 100.
+En **todas**: `s_axis_aclk` ← `clk_wiz_0/clk_out1`, `s_axis_aresetn` ← `proc_sys_reset_1/peripheral_aresetn`.
 
 El **modo paquete** es imprescindible: la FIFO solo entrega un paquete cuando lo tiene completo.
 Sin él, una rampa lenta ocuparía el switch durante todo su paquete y las demás se desbordarían.
@@ -474,8 +475,8 @@ interfaces** = **1**. Conecta:
 |---|---|
 | `S00_AXIS` … `S07_AXIS` | `axis_data_fifo_0/M_AXIS` … `axis_data_fifo_7/M_AXIS` (en ese orden) |
 | `M00_AXIS` | `axi_mcdma_0/S_AXIS_S2MM` |
-| `aclk` | 100 MHz |
-| `aresetn` | rst 100 |
+| `aclk` | `clk_wiz_0/clk_out1` |
+| `aresetn` | `proc_sys_reset_1/peripheral_aresetn` |
 
 El resto de su configuración (arbitraje y `TDEST`) se hace **al final**, en c.13, cuando ya está
 conectado: hasta entonces la GUI no ofrece "arbitrar en `TLAST`" porque no sabe que hay `TLAST`.
@@ -492,11 +493,11 @@ LEDs) ya están conectados: **no los toques**.
 | `M02_AXI` | `axi_mcdma_0/S_AXI_LITE` |
 | `M03_AXI` | `ramp_gpio/S_AXI` |
 | `M04_AXI` | `ovf_gpio/S_AXI` |
-| `M02_ACLK`, `M03_ACLK`, `M04_ACLK` | 100 MHz |
-| `M02_ARESETN`, `M03_ARESETN`, `M04_ARESETN` | rst 100 |
-| `ACLK`, `S00_ACLK`, `M00_ACLK`, `M01_ACLK` y sus `ARESETN` | **los deja como están** (200 MHz, `proc_sys_reset_2`) |
+| `M02_ACLK`, `M03_ACLK`, `M04_ACLK` | `clk_wiz_0/clk_out1` |
+| `M02_ARESETN`, `M03_ARESETN`, `M04_ARESETN` | `proc_sys_reset_1/peripheral_aresetn` |
+| `ACLK`, `S00_ACLK`, `M00_ACLK`, `M01_ACLK` y sus `ARESETN` | **los deja como están** (`clk_wiz_0/clk_out2`, `proc_sys_reset_2`) |
 
-El interconnect cruza solo de 200 a 100 MHz en cada puerto.
+El interconnect cruza de `clk_out2` (200 MHz) a `clk_out1` (100 MHz) en cada puerto.
 
 ---
 
@@ -531,8 +532,8 @@ MCDMA a la DDR.
 | `S00_AXI` | `axi_mcdma_0/M_AXI_S2MM` (los datos) |
 | `S01_AXI` | `axi_mcdma_0/M_AXI_SG` (los descriptores) |
 | `M00_AXI` | `zynq_ultra_ps_e_0/S_AXI_HP0_FPD` |
-| `ACLK`, `S00_ACLK`, `S01_ACLK`, `M00_ACLK` | 100 MHz (**los cuatro**) |
-| `ARESETN`, `S00_ARESETN`, `S01_ARESETN`, `M00_ARESETN` | rst 100 (**los cuatro**) |
+| `ACLK`, `S00_ACLK`, `S01_ACLK`, `M00_ACLK` | `clk_wiz_0/clk_out1` (**los cuatro**) |
+| `ARESETN`, `S00_ARESETN`, `S01_ARESETN`, `M00_ARESETN` | `proc_sys_reset_1/peripheral_aresetn` (**los cuatro**) |
 
 ---
 
@@ -625,17 +626,17 @@ vacía después de `->` o `<-`.
 devuelve a sus valores de fábrica sin avisar.
 
 **Por qué no *Connection Automation*.** Al conectar un `S_AXI_LITE`/`S_AXI` nuevo al
-`ps8_0_axi_periph`, la automatización propone el reloj de **ese interconnect, el de 200 MHz**, y
+`ps8_0_axi_periph`, la automatización propone el reloj de **ese interconnect, `clk_out2`** (200 MHz), y
 a veces crea un reset nuevo (`rst_clk_wiz_0_100M` o parecido) o un SmartConnect. Si la usaste:
 borra lo que haya creado de más, usa `proc_sys_reset_1`, y corrige los relojes con la tabla de cada
 bloque. La comprobación de c.14 lo detecta.
 
 **Dos relojes, a propósito.** Lo del diseño base (el `ps8_0_axi_periph`, el `axi_intc_0`, los
-LEDs) va a **200 MHz** (`clk_out2`, con `proc_sys_reset_2`). **Todo lo nuevo va a 100 MHz**: el
+LEDs) va a **200 MHz** (`clk_out2`, con `proc_sys_reset_2`). **Todo lo nuevo va a `clk_out1`** (100 MHz): el
 periodo de las rampas se cuenta en ciclos de 100 MHz (P = 100 → 1 µs) y los programas en C calculan
 los tiempos con ese reloj. No hay que sincronizar nada a mano: el `ps8_0_axi_periph` cruza de reloj
 en cada puerto y el puerto HP0 acepta el reloj que le des en `saxihp0_fpd_aclk`. La regla: **cada
-reloj con su reset**; un bloque a 100 MHz con el reset de 200 es un error típico que *Validate* no
+reloj con su reset**; un bloque en `clk_out1` con `proc_sys_reset_2` (el reset de `clk_out2`) es un error típico que *Validate* no
 siempre detecta.
 
 **Atajo: todo c.1–c.13 con un script.** Si prefieres no hacerlo a mano (o para comparar), en la
