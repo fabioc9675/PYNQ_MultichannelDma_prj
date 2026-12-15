@@ -1295,9 +1295,14 @@ bitstream de Hog `kr260_mcdma8-v0.0.1-87BA9FE`, síntesis global):
   Con 40, los 8 canales llegan casi a la vez y se atienden en orden en un solo despertar: el fin
   queda escalonado ~36 µs por canal.
 
-**Aún no probado en la KR260:**
+- Etapa 2, prueba 3: P = 12 (267 MB/s) PASS, CPU 18,9 %; P = 10 (320 MB/s) PASS, CPU 22,5 %;
+  P = 8 (400 MB/s) **FAIL esperado**: 0 descartados, 0 `TUSER jumps`, `gaps` ~1940/2000, overflow
+  255, ~4,7 % de muestras perdidas (última muestra ~1 072 400 en lugar de 1 023 999) → el S2MM
+  sostiene **~381 MB/s** (0,953 palabras/ciclo; en una Zynq-7000, 354). Con 8 canales, **P ≥ 10**.
 
-- La prueba 3 de la etapa 2: su salida es una **predicción**.
+**Qué no revisa `stream8`:** de cada paquete lee solo la primera y la última muestra (además del
+estado y el sideband). Detecta cualquier muestra perdida (la última ≠ primera + 511), pero no una
+palabra corrupta en medio del paquete. La revisión muestra a muestra solo la hace `ramp_test`.
 
 **Antes de la placa (lo que se probó en el PC):**
 
@@ -1314,4 +1319,4 @@ bitstream de Hog `kr260_mcdma8-v0.0.1-87BA9FE`, síntesis global):
 - [ ] Paso 9–10: overlay aplicado, 11 dispositivos UIO, 8 interrupciones en `/proc/interrupts`.
 - [ ] Etapa 1: `ramp_test` PASS (en mi KR260: 4102 µs).
 - [ ] Etapa 2: `stream8` PASS con P = 16; CPU con coalescing 0 / 1 / 8 / 40 (en mi KR260: 100 / 64,7 / 15,6 / 8,7 %).
-- [ ] Prueba 3: periodo mínimo sin pérdidas en la KR260.
+- [ ] Prueba 3: periodo mínimo sin pérdidas en la KR260 (en la mía: P = 10 pasa, P = 8 pierde ~4,7 %, S2MM ~381 MB/s).
