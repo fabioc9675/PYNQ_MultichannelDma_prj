@@ -336,8 +336,12 @@ Vas a ver tres fragmentos y dos secciones especiales:
 corre en Windows; la placa sí tiene `dtc` (1.6.1). Desde el PC, en Git Bash y en la raíz del repo,
 copia los fuentes y el bitstream:
 
+(**`-O`**: desde OpenSSH 9.0, `scp` copia por SFTP y necesita `/usr/libexec/sftp-server` en la
+placa, que esta imagen no trae: sin `-O` falla con `sftp-server: No such file or directory` y
+`Connection closed`. `-O` usa el protocolo antiguo de `scp`, que solo necesita una shell.)
+
 ```bash
-scp Products/petalinux/mcdma_ramp.bit.bin Linux/petalinux/mcdma_ramp.dtsi petalinux@192.168.1.16:~/
+scp -O Products/petalinux/mcdma_ramp.bit.bin Linux/petalinux/mcdma_ramp.dtsi petalinux@192.168.1.16:~/
 ```
 
 Y en la placa:
@@ -419,7 +423,7 @@ if "--fix" in sys.argv:
 Cópialo a la placa (Git Bash, raíz del repo) y córrelo:
 
 ```bash
-scp Linux/petalinux/hp_ports.py petalinux@192.168.1.16:~/
+scp -O Linux/petalinux/hp_ports.py petalinux@192.168.1.16:~/
 ```
 
 ```bash
@@ -493,7 +497,7 @@ by-path  card0  renderD128
 **Paso 11 — Compilar y correr el programa.** Copia la librería (Git Bash, raíz del repo):
 
 ```bash
-scp -r Linux/mcdma_user petalinux@192.168.1.16:~/
+scp -O -r Linux/mcdma_user petalinux@192.168.1.16:~/
 ```
 
 Y en la placa:
@@ -724,7 +728,7 @@ cambio en la configuración de la imagen).
 **Paso 14 — Compilar y cargar el overlay nuevo.** Copia el `.dtsi` (Git Bash, raíz del repo):
 
 ```bash
-scp Linux/petalinux/mcdma_ramp.dtsi petalinux@192.168.1.16:~/
+scp -O Linux/petalinux/mcdma_ramp.dtsi petalinux@192.168.1.16:~/
 ```
 
 En la placa, quita el diseño si sigue cargado, compila y carga:
@@ -1435,7 +1439,7 @@ int main(void)
 **Paso 15 — Compilar y correr.** Copia la carpeta (Git Bash, raíz del repo):
 
 ```bash
-scp -r Linux/mcdma_user petalinux@192.168.1.16:~/
+scp -O -r Linux/mcdma_user petalinux@192.168.1.16:~/
 ```
 
 En la placa:
