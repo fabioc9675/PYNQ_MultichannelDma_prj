@@ -515,7 +515,40 @@ memoria DMA en **`phys 0x1F......`**, que es donde está la CMA de esta imagen (
 
 Si un intento falla, quita lo que quedó con `sudo fpgautil -R` antes de repetir (borra la carpeta
 `full` de `overlays/`). Si el fallo fue después de programar el PL, la región queda ocupada y hace
-falta **reiniciar** (ver la tabla de abajo). Para quitar el diseño: `sudo fpgautil -R`. Al reiniciar la placa también se pierde y hay que
+falta **reiniciar** (ver la tabla de abajo). #### Resultado en la placa (PYNQ-Z1, PetaLinux 2022.2)
+
+`make` compiló sin warnings con el `gcc` y el XRT 2.14 de la imagen. `ramp_test`, sin cambiar una
+línea:
+
+```
+DMA memory (CMA through XRT): phys 0x1F100000, 4194304 bytes, uncached
+after reset:
+S2MM: CCR 0x00010100  CSR 0x00000001 Halted  CHEN 0x00000001  ERR 0x00000000  dropped (total) 0
+ch1: CR 0x00010100  SR 0x00010101
+ch1: 8 BDs at 0x1F100000, buffers at 0x1F100200
+  BD 0: STATUS 0x8C000800 2048 bytes | TID 1 TDEST 0 TUSER 0 | 0x10000000 .. 0x100001FF
+  ...
+  BD 7: STATUS 0x8C000800 2048 bytes | TID 1 TDEST 0 TUSER 7 | 0x10000E00 .. 0x10000FFF
+ch1: 8/8 packets in 4105 us (ramp alone 4096 us), bad 0, TUSER wrong 0, wrong channel 0, first sample 0, gaps 0, samples lost 0, ramp overflow 0, dropped after the last BD 1
+S2MM: CCR 0x00010101  CSR 0x00000002 Idle  CHEN 0x00000001  ERR 0x00000000  dropped (total) 1
+ch1: CR 0x00010101  SR 0x00010131
+PASS
+```
+
+| | Vitis bare-metal | PYNQ (C) | PetaLinux (C) |
+|---|---|---|---|
+| Tiempo hasta ver el último `Cmplt` | 4107 µs | 4106 µs | **4105 µs** |
+| Descartados al parar | 1 | 1 | **1** |
+| Memoria DMA | fija | CMA vía XRT (`0x15900000`) | CMA vía XRT (**`0x1F100000`**) |
+
+- **`xrtBOAlloc` funciona sin `xclbin`**: el `zocl` 2.14 da memoria de la CMA igual que el 2.17 de
+  PYNQ. `0x1F100000` está dentro de la CMA de esta imagen (16 MB en `0x1F000000`).
+- Datos, sideband y registros **idénticos** a PYNQ y a Vitis: el hardware no sabe qué sistema
+  operativo lo maneja.
+- La librería pasó de PYNQ a PetaLinux **sin cambios**: lo único que cambió fue cómo se carga el
+  diseño (`fpgautil` + overlay en lugar de `Overlay()` de PYNQ).
+
+Para quitar el diseño: `sudo fpgautil -R`. Al reiniciar la placa también se pierde y hay que
 repetir el paso 10.
 
 ### Si algo falla
@@ -551,4 +584,5 @@ nada en el PL ni corrí `ramp_test`.
 - [ ] Reconocimiento B (proyecto y herramientas de PetaLinux): en el PC de casa no hay WSL ni VM.
 - [x] Reconocimiento C (placa arrancada con PetaLinux): `gcc`, `/dev/mem` libre, CMA 16 MB,
       XRT 2.14 + `zocl.ko`, FPGA Manager con overlays, UIO como módulo. Sin rebuild.
-- [ ] Etapa 1 en PetaLinux: `fpgautil` + overlay propio, `ramp_test` sin cambios.
+- [x] Etapa 1 en PetaLinux: `fpgautil` + overlay propio, `ramp_test` sin cambios: PASS, 4105 µs,
+      memoria en `0x1F100000`.

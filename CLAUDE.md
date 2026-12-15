@@ -349,7 +349,7 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           no dar al MCDMA un `compatible` de `xilinx_dma`. **Sin rebuild.** Siguiente: etapa 1 en
           PetaLinux (`.bit.bin` con bootgen, `.dtbo` propio con GPIO/MCDMA/zocl, `fpgautil`,
           `make` en la placa, `ramp_test`), luego UIO para GIC 61..64.
-    - [ ] Etapa 1 PetaLinux escrita como **tutorial** (`docs/09` §9.1; el usuario pidió aprender a
+    - [x] Etapa 1 PetaLinux escrita como **tutorial** (`docs/09` §9.1; el usuario pidió aprender a
           hacerlo, no recibirlo hecho: los archivos los crea él). Pasos: `.bit` del XSA (`unzip -j`),
           cabecera (115 B), `.bif`, `bootgen.bat -image x.bif -arch zynq -process_bitstream bin -w on`
           (se llama directo desde Git Bash) → `.bit.bin` 4 045 568 B (111 B menos; sync `AA995566` en
@@ -371,7 +371,12 @@ estructura, estilo de las guías y código (`docs/03_vitis_baremetal.md`, `docs/
           **3.º (tras reiniciar): overlay aplicado**: `operating`, `firmware-name` en `fpga-full`,
           `zocl` autocargado (`Initialized zocl ... for axi:zyxclmm_drm`), `/dev/dri/renderD128`.
           La etiqueta `amba` es el nodo `/axi`. Avisos inofensivos: `/configfs: File exists`,
-          `memory leak will occur if overlay removed`, `IRQ index 0 not found`. Falta el paso 11.
+          `memory leak will occur if overlay removed`, `IRQ index 0 not found`.
+          **Paso 11: PASS** (`make` sin warnings, gcc + XRT 2.14 de la imagen; `ramp_test` sin cambios):
+          8/8, `0x8C000800`, TUSER 0..7, gaps 0, **4105 µs** (Vitis 4107, PYNQ-C 4106), 1 descartado,
+          registros idénticos. `xrtBOAlloc` sin `xclbin` funciona en zocl 2.14: `phys 0x1F100000`
+          (CMA 16 MB en 0x1F000000). Plan B (`mem=`) no hizo falta. Siguiente: `stream_test`
+          (etapa 2, ya compilado) y luego UIO para las IRQ (GIC 61..64).
           **Contraseñas** (ssh/sudo): las escribe el usuario, nunca Claude.
 - [ ] **Plan original de la iteración 3:** MCDMA desde **C en espacio de usuario** (sin driver del kernel):
       librería pequeña `mcdma_user.c` que separe dirección virtual y física (el driver `xmcdma` de
